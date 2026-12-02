@@ -762,7 +762,8 @@ e_backlight_init(void)
    H(E_EVENT_ZONE_STOW, _cb_handler_zone_change);
    H(E_EVENT_ZONE_UNSTOW, _cb_handler_zone_change);
 #ifndef HAVE_WAYLAND_ONLY
-   H(ECORE_X_EVENT_WINDOW_PROPERTY, _cb_handler_x_window_property);
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     H(ECORE_X_EVENT_WINDOW_PROPERTY, _cb_handler_x_window_property);
 #endif
    e_backlight_update();
    if (!getenv("E_RESTART"))
