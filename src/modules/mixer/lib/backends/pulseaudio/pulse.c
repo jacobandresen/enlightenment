@@ -1492,6 +1492,7 @@ err:
 static Eina_Bool
 _pulse_connect(void *data)
 {
+   static Eina_Bool connect_err_logged = EINA_FALSE;
    pa_proplist *proplist;
    Context *c = data;
    Eina_Bool ret = ECORE_CALLBACK_DONE;
@@ -1520,8 +1521,23 @@ _pulse_connect(void *data)
                                emix_autostart_get() ? PA_CONTEXT_NOFLAGS :
                                PA_CONTEXT_NOAUTOSPAWN, NULL) < 0)
           {
+             if (c->context)
+               {
+                  pa_context_set_state_callback(c->context, NULL, NULL);
+                  pa_context_unref(c->context);
+                  c->context = NULL;
+               }
              ret = EINA_TRUE;
-             ERR("Could not connect to pulse");
+             if (!connect_err_logged)
+               {
+                  WRN("Could not connect to pulse");
+                  connect_err_logged = EINA_TRUE;
+               }
+          }
+        else
+          {
+             connect_err_logged = EINA_FALSE;
+             c->connect = NULL;
           }
      }
 #if !defined(EMIXER_BUILD) && defined(HAVE_WAYLAND) && !defined(HAVE_WAYLAND_ONLY)
