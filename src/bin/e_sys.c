@@ -430,8 +430,11 @@ e_sys_locked_set(Eina_Bool locked)
    _e_sys_session_locked = locked;
    if (!login1_session_proxy) return;
    m = eldbus_proxy_method_call_new(login1_session_proxy, "SetLockedHint");
-   eldbus_message_arguments_append(m, "b", _e_sys_session_locked);
-   eldbus_proxy_send(login1_manger_proxy, m, NULL, NULL, -1);
+   if (m)
+     {
+        eldbus_message_arguments_append(m, "b", _e_sys_session_locked);
+        eldbus_proxy_send(login1_session_proxy, m, NULL, NULL, -1);
+     }
 }
 
 static void
@@ -457,8 +460,11 @@ _e_sys_systemd_getsession_cb(void *data EINA_UNUSED, const Eldbus_Message *m, El
                                    _e_sys_systemd_signal_session_unlock,
                                    NULL);
    m2 = eldbus_proxy_method_call_new(login1_session_proxy, "SetLockedHint");
-   eldbus_message_arguments_append(m2, "b", _e_sys_session_locked);
-   eldbus_proxy_send(login1_manger_proxy, m2, NULL, NULL, -1);
+   if (m2)
+     {
+        eldbus_message_arguments_append(m2, "b", _e_sys_session_locked);
+        eldbus_proxy_send(login1_session_proxy, m2, NULL, NULL, -1);
+     }
 }
 
 /* externally accessible functions */
@@ -743,8 +749,11 @@ _e_sys_systemd_inhibit_cb(void *data EINA_UNUSED, const Eldbus_Message *m, Eldbu
 {
    int fd = -1;
    if (eldbus_message_error_get(m, NULL, NULL)) return;
-   if (!eldbus_message_arguments_get(m, "h", &fd))
-     _e_sys_systemd_inhibit_fd = fd;
+   if (eldbus_message_arguments_get(m, "h", &fd))
+     {
+        if (_e_sys_systemd_inhibit_fd >= 0) close(_e_sys_systemd_inhibit_fd);
+        _e_sys_systemd_inhibit_fd = fd;
+     }
 }
 
 static void
