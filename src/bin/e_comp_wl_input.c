@@ -337,25 +337,18 @@ _e_comp_wl_input_cb_bind_seat(struct wl_client *client, void *data EINA_UNUSED, 
 int
 _e_comp_wl_input_keymap_fd_get(void)
 {
-   int fd = 0, blen = 0, len = 0;
+   int fd = 0, len = 0;
    const char *path;
    char tmp[PATH_MAX];
    long flags;
    void *mm;
    Eina_Tmpstr *tmpstr = NULL;
 
-   blen = sizeof(tmp) - 1;
-
    if (!(path = getenv("XDG_RUNTIME_DIR")))
      return -1;
 
-   len = strlen(path);
-   if (len < blen)
-     {
-        strcpy(tmp, path);
-        strcat(tmp, "/e-wl-keymap-XXXXXX");
-     }
-   else
+   len = snprintf(tmp, sizeof(tmp), "%s/e-wl-keymap-XXXXXX", path);
+   if ((len < 0) || ((size_t)len >= sizeof(tmp)))
      return -1;
 
    if ((fd = eina_file_mkstemp(tmp, &tmpstr)) < 0) return -1;
