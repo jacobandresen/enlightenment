@@ -21,8 +21,16 @@ e_order_init(void)
                          _e_order_cb_efreet_cache_update, NULL);
    E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_BUILD,
                          _e_order_cb_efreet_cache_update, NULL);
-   if (e_config->default_system_menu)
+   if ((e_config->default_system_menu) && (e_config->default_system_menu[0]))
      menu_file = strdup(e_config->default_system_menu);
+   if (!menu_file)
+     {
+        char buf[PATH_MAX];
+
+        snprintf(buf, sizeof(buf), "%s/menus/applications.menu",
+                 efreet_config_home_get());
+        if (ecore_file_exists(buf)) menu_file = strdup(buf);
+     }
    if (!menu_file)
      menu_file = strdup("/etc/xdg/menus/applications.menu");
    if (menu_file)
