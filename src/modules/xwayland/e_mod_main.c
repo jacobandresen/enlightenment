@@ -7,6 +7,7 @@ EINTERN void dnd_init(void);
 EINTERN void dnd_shutdown(void);
 
 static Ecore_Event_Handler *sync_handler;
+static Ecore_Timer *init_timer;
 static Eina_Bool xwl_init(void *d EINA_UNUSED);
 static void xwl_shutdown(void);
 
@@ -155,7 +156,7 @@ _unix_socket_bind(int disp)
    /* try to bind to the socket */
    if (bind(fd, (struct sockaddr *)&addr, size) < 0)
      {
-        ERR("Failed to bind to abstract socket %s: %m", addr.sun_path + 1);
+        ERR("Failed to bind to unix socket %s: %m", addr.sun_path);
         goto err;
      }
 
@@ -189,6 +190,8 @@ _cb_xserver_event(void *data EINA_UNUSED, Ecore_Fd_Handler *hdlr EINA_UNUSED)
    if (socketpair(AF_UNIX, (SOCK_STREAM | SOCK_CLOEXEC), 0, wms) < 0)
      {
         ERR("Window Manager Socketpair failed: %m");
+        close(socks[0]);
+        close(socks[1]);
         return ECORE_CALLBACK_RENEW;
      }
 
@@ -249,6 +252,10 @@ fail:
         break;
       case -1:
         ERR("Failed to fork: %m");
+        close(socks[0]);
+        close(socks[1]);
+        close(wms[0]);
+        close(wms[1]);
         break;
      }
 
@@ -332,7 +339,7 @@ setup_lock(void)
            case EAGAIN:
              continue;
            case 0:
-             free(exs);
+             E_FREE(exs);
              return EINA_FALSE;
            default:
              return EINA_TRUE;
@@ -357,6 +364,7 @@ xwl_init(void *d EINA_UNUSED)
 {
    char disp[8];
 
+   init_timer = NULL;
    x_fatal = 0;
    /* make sure it's a wayland compositor */
    if (e_comp->comp_type == E_PIXMAP_TYPE_X) return EINA_FALSE;
@@ -372,6 +380,10 @@ xwl_init(void *d EINA_UNUSED)
    /* alloc space for server struct */
    if (!(exs = calloc(1, sizeof(E_XWayland_Server))))
      return EINA_FALSE;
+
+   exs->abs_fd = -1;
+   exs->unx_fd = -1;
+   exs->wm_fd = -1;
 
    /* record wayland display */
    exs->wl_disp = e_comp_wl->wl.disp;
@@ -398,7 +410,7 @@ xwl_init(void *d EINA_UNUSED)
           {
              unlink(exs->lock);
              if (exs->abs_fd >= 0) close(exs->abs_fd);
-             free(exs);
+             E_FREE(exs);
              return EINA_FALSE;
           }
         break;
@@ -440,12 +452,13 @@ xwl_shutdown(void)
    if (exs->abs_hdlr) ecore_main_fd_handler_del(exs->abs_hdlr);
    if (exs->unx_hdlr) ecore_main_fd_handler_del(exs->unx_hdlr);
 
-   close(exs->abs_fd);
-   close(exs->unx_fd);
+   if (exs->abs_fd >= 0) close(exs->abs_fd);
+   if (exs->unx_fd >= 0) close(exs->unx_fd);
+   if (exs->wm_fd >= 0) close(exs->wm_fd);
 
    if (exs->sig_hdlr) ecore_event_handler_del(exs->sig_hdlr);
 
-   free(exs);
+   E_FREE(exs);
    if (!stopping)
      {
         if (e_comp_util_has_x()) e_comp_x_shutdown();
@@ -460,13 +473,15 @@ E_API E_Module_Api e_modapi = { E_MODULE_API_VERSION, "XWayland" };
 E_API void *
 e_modapi_init(E_Module *m)
 {
-   ecore_timer_loop_add(2.0, xwl_init, NULL);
+   init_timer = ecore_timer_loop_add(2.0, xwl_init, NULL);
    return m;
 }
 
 E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
+   E_FREE_FUNC(init_timer, ecore_timer_del);
+   E_FREE_FUNC(sync_handler, ecore_event_handler_del);
    xwl_shutdown();
    return 1;
 }
