@@ -435,7 +435,7 @@ _e_ptrace_kernel_check(const char *home)
    if (fd != -1)
      {
         char c;
-        ret = read(fd, &c, (sizeof(c)) == sizeof(c)) && (c != '0');
+        ret = (read(fd, &c, sizeof(c)) == sizeof(c)) && (c != '0');
         close(fd);
      }
    if (ret)
@@ -826,6 +826,14 @@ not_done:
 
                   if (getenv("DISPLAY")) kill(child, SIGKILL);
                   if (WEXITSTATUS(r) == 101) restart = EINA_FALSE;
+                  done = EINA_TRUE;
+               }
+             else if (WIFSIGNALED(status) &&
+                      ((WTERMSIG(status) == SIGTERM) ||
+                       (WTERMSIG(status) == SIGINT) ||
+                       (WTERMSIG(status) == SIGHUP)))
+               {
+                  restart = EINA_FALSE;
                   done = EINA_TRUE;
                }
              else if (!WIFEXITED(status) || (stop_ptrace))
