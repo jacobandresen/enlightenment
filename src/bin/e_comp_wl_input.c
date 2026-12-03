@@ -65,6 +65,7 @@ _e_comp_wl_input_pointer_cb_cursor_set(struct wl_client *client EINA_UNUSED, str
    E_Client *ec;
    E_Comp_Wl_Pointer *ptr = wl_resource_get_user_data(resource);
 
+   if (!ptr) return;
    if (!surface_resource)
      {
         ptr->cursor_set = 1;
@@ -84,7 +85,7 @@ _e_comp_wl_input_pointer_cb_cursor_set(struct wl_client *client EINA_UNUSED, str
     * setting a cursor, but the surface still exists so stale requests
     * are being processed... let's BAIL.
     */
-   if (!ec) return;
+   if ((!ec) || (!ec->comp_data)) return;
    ptr->cursor_set = 1;
    ptr->cursor = ec;
    /* The hotspot is in the cursor surface's own surface-local units. */
@@ -104,7 +105,7 @@ _e_comp_wl_input_pointer_cb_cursor_set(struct wl_client *client EINA_UNUSED, str
         evas_object_layer_set(ec->frame, E_LAYER_CLIENT_PRIO);
 
         ec->lock_focus_out = ec->layer_block = ec->visible = ec->override = 1;
-        ec->icccm.title = eina_stringshare_add("noshadow");
+        eina_stringshare_replace(&ec->icccm.title, "noshadow");
         evas_object_pass_events_set(ec->frame, 1);
         evas_object_show(ec->frame);
         if (e_comp_object_damage_exists(ec->frame))
@@ -139,7 +140,7 @@ _e_comp_wl_input_cb_pointer_unbind(struct wl_resource *resource)
 {
    E_Comp_Wl_Pointer *ptr = wl_resource_get_user_data(resource);
 
-   if (ptr->cursor_set && ptr->entered)
+   if ((ptr) && (ptr->cursor_set) && (ptr->entered))
      e_pointer_object_set(e_comp->pointer, NULL, 0, 0);
    e_comp_wl->ptr.resources =
      eina_list_remove(e_comp_wl->ptr.resources, resource);
@@ -152,6 +153,13 @@ _e_comp_wl_input_cb_pointer_get(struct wl_client *client, struct wl_resource *re
    struct wl_resource *res;
    E_Comp_Wl_Pointer *ptr;
 
+   ptr = E_NEW(E_Comp_Wl_Pointer, 1);
+   if (!ptr)
+     {
+        wl_client_post_no_memory(client);
+        return;
+     }
+
    /* try to create pointer resource */
    res = wl_resource_create(client, &wl_pointer_interface,
                             wl_resource_get_version(resource), id);
@@ -159,10 +167,10 @@ _e_comp_wl_input_cb_pointer_get(struct wl_client *client, struct wl_resource *re
      {
         ERR("Could not create pointer on seat %s",
             e_comp_wl->seat.name);
+        free(ptr);
         wl_client_post_no_memory(client);
         return;
      }
-   ptr = E_NEW(E_Comp_Wl_Pointer, 1);
 
    e_comp_wl->ptr.resources =
      eina_list_append(e_comp_wl->ptr.resources, res);
@@ -231,7 +239,6 @@ _e_comp_wl_input_cb_keyboard_get(struct wl_client *client, struct wl_resource *r
         wl_client_post_no_memory(client);
         return;
      }
-   wl_resource_set_user_data(res, resource);
 
    e_comp_wl->kbd.resources =
      eina_list_append(e_comp_wl->kbd.resources, res);
@@ -316,6 +323,7 @@ _e_comp_wl_input_cb_bind_seat(struct wl_client *client, void *data EINA_UNUSED, 
    if (!res)
      {
         ERR("Could not create seat resource");
+        wl_client_post_no_memory(client);
         return;
      }
 
@@ -344,6 +352,9 @@ _e_comp_wl_input_keymap_fd_get(void)
    void *mm;
    Eina_Tmpstr *tmpstr = NULL;
 
+   if ((!e_comp_wl->xkb.map_string) || (!e_comp_wl->xkb.map_size))
+     return -1;
+
    if (!(path = getenv("XDG_RUNTIME_DIR")))
      return -1;
 
@@ -356,6 +367,7 @@ _e_comp_wl_input_keymap_fd_get(void)
    flags = fcntl(fd, F_GETFD);
    if (flags < 0)
      {
+        unlink(tmpstr);
         eina_tmpstr_del(tmpstr);
         close(fd);
         return -1;
@@ -363,6 +375,7 @@ _e_comp_wl_input_keymap_fd_get(void)
 
    if (fcntl(fd, F_SETFD, (flags | FD_CLOEXEC)) == -1)
      {
+        unlink(tmpstr);
         eina_tmpstr_del(tmpstr);
         close(fd);
         return -1;
@@ -370,6 +383,7 @@ _e_comp_wl_input_keymap_fd_get(void)
 
    if (ftruncate(fd, e_comp_wl->xkb.map_size) < 0)
      {
+        unlink(tmpstr);
         eina_tmpstr_del(tmpstr);
         close(fd);
         return -1;
@@ -408,10 +422,14 @@ _e_comp_wl_input_state_update(void)
           xkb_state_serialize_mods(e_comp_wl->xkb.state,
                                    XKB_STATE_MODS_LOCKED);
         xkb_state_unref(e_comp_wl->xkb.state);
+        e_comp_wl->xkb.state = NULL;
      }
+
+   if (!e_comp_wl->xkb.keymap) return;
 
    /* create a new xkb state */
    e_comp_wl->xkb.state = xkb_state_new(e_comp_wl->xkb.keymap);
+   if (!e_comp_wl->xkb.state) return;
 
    xkb_state_update_mask(e_comp_wl->xkb.state, 0,
                          latched, locked, e_comp_wl->kbd.choosen_group,
@@ -508,7 +526,14 @@ e_comp_wl_input_init(void)
    _xkb_keymap_key_by_name = dlsym(NULL, "xkb_keymap_key_by_name");
 
     if (cached_keymap)
-      _e_comp_wl_input_context_keymap_set(cached_keymap, cached_context);
+      {
+         struct xkb_keymap *km = cached_keymap;
+         struct xkb_context *ctx = cached_context;
+
+         cached_keymap = NULL;
+         cached_context = NULL;
+         _e_comp_wl_input_context_keymap_set(km, ctx);
+      }
     else
       e_comp_wl_input_keymap_set(NULL, NULL, NULL, NULL, NULL);
 
@@ -528,42 +553,49 @@ e_comp_wl_input_shutdown(void)
    struct wl_resource *res;
 
    E_FREE_FUNC(input_gen_modifiers, eina_hash_free);
+   _seat_caps_sent = -1;
 
    /* destroy pointer resources */
-   EINA_LIST_FREE(e_comp_wl->ptr.resources, res)
-     wl_resource_destroy(res);
+   while (e_comp_wl->ptr.resources)
+     {
+        res = e_comp_wl->ptr.resources->data;
+        wl_resource_destroy(res);
+     }
 
    /* destroy keyboard resources */
-   EINA_LIST_FREE(e_comp_wl->kbd.resources, res)
-     wl_resource_destroy(res);
-   e_comp_wl->kbd.resources = eina_list_free(e_comp_wl->kbd.resources);
+   while (e_comp_wl->kbd.resources)
+     {
+        res = e_comp_wl->kbd.resources->data;
+        wl_resource_destroy(res);
+     }
+   e_comp_wl->kbd.focused = eina_list_free(e_comp_wl->kbd.focused);
 
    /* destroy touch resources */
-   EINA_LIST_FREE(e_comp_wl->touch.resources, res)
-     wl_resource_destroy(res);
+   while (e_comp_wl->touch.resources)
+     {
+        res = e_comp_wl->touch.resources->data;
+        wl_resource_destroy(res);
+     }
 
    /* destroy e_comp_wl->kbd.keys array */
    wl_array_release(&e_comp_wl->kbd.keys);
 
    /* free the string copy of the keyboard map */
-   free(e_comp_wl->xkb.map_string);
+   E_FREE(e_comp_wl->xkb.map_string);
+   e_comp_wl->xkb.map_size = 0;
 
    /* unreference any existing keyboard state */
-   if (e_comp_wl->xkb.state)
-     xkb_state_unref(e_comp_wl->xkb.state);
+   E_FREE_FUNC(e_comp_wl->xkb.state, xkb_state_unref);
 
    /* unreference any existing keymap */
-   if (e_comp_wl->xkb.keymap)
-     xkb_map_unref(e_comp_wl->xkb.keymap);
+   E_FREE_FUNC(e_comp_wl->xkb.keymap, xkb_map_unref);
 
    /* unreference any existing context */
-   if (e_comp_wl->xkb.context)
-     xkb_context_unref(e_comp_wl->xkb.context);
+   E_FREE_FUNC(e_comp_wl->xkb.context, xkb_context_unref);
 
    /* destroy the global seat resource */
-   if (e_comp_wl->seat.global)
-     wl_global_destroy(e_comp_wl->seat.global);
-   e_comp_wl->seat.global = NULL;
+   E_FREE_FUNC(e_comp_wl->seat.global, wl_global_destroy);
+   e_comp_wl->seat.resources = eina_list_free(e_comp_wl->seat.resources);
 }
 
 EINTERN void
@@ -604,6 +636,8 @@ e_comp_wl_input_keyboard_modifiers_serialize(void)
    Eina_Bool changed = EINA_FALSE;
    xkb_mod_mask_t mod;
    xkb_layout_index_t grp;
+
+   if (!e_comp_wl->xkb.state) return EINA_FALSE;
 
    mod = xkb_state_serialize_mods(e_comp_wl->xkb.state, XKB_STATE_DEPRESSED);
    changed |= mod != e_comp_wl->kbd.mod_depressed;
@@ -710,6 +744,8 @@ _e_comp_wl_input_context_keymap_set(struct xkb_keymap *keymap, struct xkb_contex
    else
      {
         //we dont have a running compositor here, cache the values, init will pick them
+        if (cached_keymap) xkb_map_unref(cached_keymap);
+        if (cached_context) xkb_context_unref(cached_context);
         cached_context = context;
         cached_keymap = keymap;
      }
@@ -782,6 +818,11 @@ e_comp_wl_input_keymap_set(const char *rules, const char *model, const char *lay
 
    /* create a new xkb context */
    context = xkb_context_new(0);
+   if (!context)
+     {
+        ERR("Failed to create xkb context");
+        return;
+     }
 
    /* fetch new keymap based on names */
    keymap = xkb_map_new_from_names(context, &names, 0);
@@ -789,6 +830,7 @@ e_comp_wl_input_keymap_set(const char *rules, const char *model, const char *lay
    if (!keymap)
      {
         ERR("Failed to compile keymap");
+        xkb_context_unref(context);
         return;
      }
 
@@ -831,15 +873,17 @@ static void
 _event_generate(const char *key, const char *keyname, int mods, Eina_Bool up)
 {
    Ecore_Event_Key *ev;
-   int keycode;
+   xkb_keycode_t keycode;
 
+   if ((!e_comp_wl) || (!e_comp_wl->xkb.keymap)) return;
    keycode = _xkb_keymap_key_by_name(e_comp_wl->xkb.keymap, keyname ?: key);
-   if (keycode == -1)
+   if (keycode == XKB_KEYCODE_INVALID)
      {
         ERR("no keycode found for key '%s'", keyname ?: key);
         return;
      }
    ev = calloc(1, sizeof(Ecore_Event_Key) + (2 * (strlen(key) + 1)));
+   if (!ev) return;
 
    ev->keyname = (char *)(ev + 1);
    ev->key = ev->keyname + strlen(key) + 1;
@@ -1007,7 +1051,7 @@ e_comp_wl_input_keyboard_event_generate(const char *key, int mods, Eina_Bool up)
    keyname = eina_hash_find(input_gen_modifiers, key);
    if ((!keyname) && (!key[1]))
      {
-        if (key[0] < (int)EINA_C_ARRAY_LENGTH(keycodes))
+        if ((unsigned char)key[0] < EINA_C_ARRAY_LENGTH(keycodes))
           keyname = keycodes[(unsigned char)key[0]];
      }
    _event_generate(key, keyname, mods, up);
