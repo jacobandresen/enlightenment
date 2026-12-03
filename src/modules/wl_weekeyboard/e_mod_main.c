@@ -16,6 +16,7 @@ struct weekeyboard
 
    struct wl_surface *surface;
    struct zwp_input_panel_v1 *ip;
+   struct zwp_input_panel_surface_v1 *ips;
    struct zwp_input_method_v1 *im;
    struct wl_output *output;
    struct zwp_input_method_context_v1 *im_ctx;
@@ -55,9 +56,8 @@ _wkb_insert_text(const char *text, uint32_t offset, const char *insert)
    if (offset > text_len) offset = text_len;
 
    memcpy(new_text, text, offset);
-   new_text[offset] = '\0';
-   memcpy(new_text, insert, insert_len);
-   strcpy(new_text + insert_len, text + offset);
+   memcpy(new_text + offset, insert, insert_len);
+   memcpy(new_text + offset + insert_len, text + offset, text_len - offset + 1);
 
    return new_text;
 }
@@ -67,7 +67,7 @@ _wkb_commit_preedit_str(struct weekeyboard *wkb)
 {
    char *surrounding_text;
 
-   if ((!wkb->preedit_str) || (strlen(wkb->preedit_str) == 0))
+   if ((!wkb->im_ctx) || (!wkb->preedit_str) || (strlen(wkb->preedit_str) == 0))
      return;
 
    zwp_input_method_context_v1_cursor_position(wkb->im_ctx, 0, 0);
@@ -79,14 +79,18 @@ _wkb_commit_preedit_str(struct weekeyboard *wkb)
         surrounding_text =
           _wkb_insert_text(wkb->surrounding_text, wkb->surrounding_cursor,
                            wkb->preedit_str);
-        free(wkb->surrounding_text);
-        wkb->surrounding_text = surrounding_text;
-        wkb->surrounding_cursor += strlen(wkb->preedit_str);
+        if (surrounding_text)
+          {
+             free(wkb->surrounding_text);
+             wkb->surrounding_text = surrounding_text;
+             wkb->surrounding_cursor += strlen(wkb->preedit_str);
+          }
      }
    else
      {
         wkb->surrounding_text = strdup(wkb->preedit_str);
-        wkb->surrounding_cursor = strlen(wkb->preedit_str);
+        if (wkb->surrounding_text)
+          wkb->surrounding_cursor = strlen(wkb->preedit_str);
      }
 
    free(wkb->preedit_str);
@@ -96,7 +100,12 @@ _wkb_commit_preedit_str(struct weekeyboard *wkb)
 static void
 _wkb_send_preedit_str(struct weekeyboard *wkb, int cursor)
 {
-   unsigned int index = strlen(wkb->preedit_str);
+   unsigned int index;
+
+   if ((!wkb->im_ctx) || (!wkb->preedit_str))
+     return;
+
+   index = strlen(wkb->preedit_str);
 
    if (wkb->preedit_style)
      zwp_input_method_context_v1_preedit_styling(wkb->im_ctx, 0,
@@ -117,9 +126,13 @@ _wkb_update_preedit_str(struct weekeyboard *wkb, const char *key)
    char *tmp;
 
    if (!wkb->preedit_str)
-     wkb->preedit_str = strdup("");
+     {
+        wkb->preedit_str = strdup("");
+        if (!wkb->preedit_str) return;
+     }
 
    tmp = _wkb_insert_text(wkb->preedit_str, strlen(wkb->preedit_str), key);
+   if (!tmp) return;
    free(wkb->preedit_str);
    wkb->preedit_str = tmp;
 
@@ -166,6 +179,9 @@ _cb_wkb_on_key_down(void *data, Evas_Object *obj EINA_UNUSED, const char *emissi
    if (key == NULL)
      key = ":";
 
+   if (!wkb->im_ctx)
+     goto end;
+
    if (_wkb_ignore_key(wkb, key))
      {
         DBG("Ignoring key: '%s'", key);
@@ -173,14 +189,16 @@ _cb_wkb_on_key_down(void *data, Evas_Object *obj EINA_UNUSED, const char *emissi
      }
    else if (eina_streq(key, "backspace"))
      {
-        if (strlen(wkb->preedit_str) == 0)
+        size_t len = wkb->preedit_str ? strlen(wkb->preedit_str) : 0;
+
+        if (len == 0)
           {
              zwp_input_method_context_v1_delete_surrounding_text(wkb->im_ctx, -1, 1);
              zwp_input_method_context_v1_commit_string(wkb->im_ctx, wkb->serial, "");
           }
         else
           {
-             wkb->preedit_str[strlen(wkb->preedit_str) -1] = '\0';
+             wkb->preedit_str[len - 1] = '\0';
              _wkb_send_preedit_str(wkb, -1);
           }
 
@@ -238,7 +256,7 @@ _wkb_ui_setup(struct weekeyboard *wkb)
    free(wkb->theme);
    wkb->theme = strdup(theme);
 
-   if (eina_streq(wkb->theme, "default"))
+   if ((eina_streq(wkb->theme, "default")) && e_comp_wl && e_comp_wl->ewd)
      {
         ecore_wl2_display_screen_size_get(e_comp_wl->ewd, &w, &h);
         DBG("Screen size: w=%d, h=%d", w, h);
@@ -299,6 +317,11 @@ _wkb_ui_setup(struct weekeyboard *wkb)
      }
 
    DBG("Got ignore keys: '%s'", ignore_keys);
+   if (wkb->ignore_keys)
+     {
+        free(*wkb->ignore_keys);
+        free(wkb->ignore_keys);
+     }
    wkb->ignore_keys = eina_str_split(ignore_keys, "\n", 0);
    free(ignore_keys);
 
@@ -336,7 +359,7 @@ _wkb_im_ctx_reset(void *data, struct zwp_input_method_context_v1 *im_ctx)
 
    DBG("im_context = %p", im_ctx);
 
-   if (strlen(wkb->preedit_str))
+   if ((wkb->preedit_str) && (wkb->preedit_str[0]))
      {
         free(wkb->preedit_str);
         wkb->preedit_str = strdup("");
@@ -467,7 +490,8 @@ _wkb_im_activate(void *data, struct zwp_input_method_v1 *input_method EINA_UNUSE
                                           ZWP_TEXT_INPUT_V1_TEXT_DIRECTION_LTR);
 
    wkb->context_changed = EINA_TRUE;
-   evas_object_show(wkb->edje_obj);
+   if (wkb->edje_obj)
+     evas_object_show(wkb->edje_obj);
 }
 
 static void
@@ -494,31 +518,39 @@ _wkb_setup(struct weekeyboard *wkb)
    Eina_Iterator *itr;
    Ecore_Wl2_Global *global;
    struct wl_registry *registry;
-   struct zwp_input_panel_surface_v1 *ips;
    void *data;
 
+   if ((!e_comp_wl) || (!e_comp_wl->ewd))
+     return EINA_FALSE;
+
    registry = e_comp_wl->wl.registry ?: ecore_wl2_display_registry_get(e_comp_wl->ewd);
+   if (!registry)
+     return EINA_FALSE;
+
    itr = ecore_wl2_display_globals_get(e_comp_wl->ewd);
+   if (!itr)
+     return EINA_FALSE;
+
    EINA_ITERATOR_FOREACH(itr, data)
      {
         global = (Ecore_Wl2_Global *)data;
 
         DBG("interface: <%s>", global->interface);
-        if (eina_streq(global->interface, "zwp_input_panel_v1"))
+        if ((eina_streq(global->interface, "zwp_input_panel_v1")) && (!wkb->ip))
           {
              wkb->ip =
                wl_registry_bind(registry, global->id,
                                 &zwp_input_panel_v1_interface, 1);
              DBG("binding zwp_input_panel_v1");
           }
-        else if (eina_streq(global->interface, "zwp_input_method_v1"))
+        else if ((eina_streq(global->interface, "zwp_input_method_v1")) && (!wkb->im))
           {
              wkb->im =
                wl_registry_bind(registry, global->id,
                                 &zwp_input_method_v1_interface, 1);
              DBG("binding zwp_input_method_v1, id = %d", global->id);
           }
-        else if (eina_streq(global->interface, "wl_output"))
+        else if ((eina_streq(global->interface, "wl_output")) && (!wkb->output))
           {
              wkb->output =
                wl_registry_bind(registry, global->id, &wl_output_interface, 1);
@@ -528,7 +560,7 @@ _wkb_setup(struct weekeyboard *wkb)
    eina_iterator_free(itr);
 
    if ((!wkb->ip) || (!wkb->im) || (!wkb->output))
-     return EINA_FALSE;
+     goto err;
 
    /* invalidate the UI so it is drawn when invoked */
    wkb->theme = NULL;
@@ -537,11 +569,14 @@ _wkb_setup(struct weekeyboard *wkb)
    DBG("Setting up input panel");
 
    wkb->win = ecore_evas_wayland2_window_get(wkb->ee);
+   if (!wkb->win) goto err;
    ecore_wl2_window_type_set(wkb->win, ECORE_WL2_WINDOW_TYPE_NONE);
 
    wkb->surface = ecore_wl2_window_surface_get(wkb->win);
-   ips = zwp_input_panel_v1_get_input_panel_surface(wkb->ip, wkb->surface);
-   zwp_input_panel_surface_v1_set_toplevel(ips, wkb->output,
+   if (!wkb->surface) goto err;
+   wkb->ips = zwp_input_panel_v1_get_input_panel_surface(wkb->ip, wkb->surface);
+   if (!wkb->ips) goto err;
+   zwp_input_panel_surface_v1_set_toplevel(wkb->ips, wkb->output,
                                        ZWP_INPUT_PANEL_SURFACE_V1_POSITION_CENTER_BOTTOM);
 
    /* Input method listener */
@@ -551,6 +586,13 @@ _wkb_setup(struct weekeyboard *wkb)
    wkb->edje_obj = NULL;
 
    return EINA_TRUE;
+
+err:
+   E_FREE_FUNC(wkb->ips, zwp_input_panel_surface_v1_destroy);
+   E_FREE_FUNC(wkb->ip, zwp_input_panel_v1_destroy);
+   E_FREE_FUNC(wkb->im, zwp_input_method_v1_destroy);
+   E_FREE_FUNC(wkb->output, wl_output_destroy);
+   return EINA_FALSE;
 }
 
 static Eina_Bool
@@ -585,8 +627,15 @@ _wkb_check_evas_engine(struct weekeyboard *wkb)
 static void
 _wkb_free(struct weekeyboard *wkb)
 {
+   if (!wkb) return;
+
    E_FREE_FUNC(wkb->im_ctx, zwp_input_method_context_v1_destroy);
+   E_FREE_FUNC(wkb->ips, zwp_input_panel_surface_v1_destroy);
+   E_FREE_FUNC(wkb->ip, zwp_input_panel_v1_destroy);
+   E_FREE_FUNC(wkb->im, zwp_input_method_v1_destroy);
+   E_FREE_FUNC(wkb->output, wl_output_destroy);
    E_FREE_FUNC(wkb->edje_obj, evas_object_del);
+   E_FREE_FUNC(wkb->ee, ecore_evas_free);
 
    if (wkb->ignore_keys)
      {
@@ -594,6 +643,7 @@ _wkb_free(struct weekeyboard *wkb)
         free(wkb->ignore_keys);
      }
 
+   free(wkb->language);
    free(wkb->preedit_str);
    free(wkb->surrounding_text);
    free(wkb->theme);
@@ -646,7 +696,7 @@ e_modapi_init(E_Module *m)
 
    m->data = wkb;
 
-   return m;
+   return wkb;
 
 setup_err:
    ecore_evas_free(wkb->ee);
@@ -666,11 +716,10 @@ e_modapi_shutdown(E_Module *m)
 {
    struct weekeyboard *wkb = m->data;
 
-   wkb_log_shutdown();
-
    _wkb_free(wkb);
-
    m->data = NULL;
+
+   wkb_log_shutdown();
 
    return 1;
 }
