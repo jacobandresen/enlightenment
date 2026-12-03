@@ -5,9 +5,8 @@
 #include "e.h"
 #include "e_mod_config.h"
 
-static Convertible_Config *conv_config = NULL;
-E_Config_DD *config_edd = NULL;
-EINTERN Convertible_Config *convertible_config;
+static E_Config_DD *config_edd = NULL;
+EINTERN Convertible_Config *convertible_config = NULL;
 
 /**
  * Create the config structure
@@ -34,9 +33,10 @@ _econvertible_config_dd_new(void)
 static void
 _config_set(Convertible_Config *config)
 {
+   if ((!config) || (!convertible_config)) return;
    DBG("config_set disable_keyboard_on_rotation %d", config->disable_keyboard_on_rotation);
-   conv_config->disable_keyboard_on_rotation = config->disable_keyboard_on_rotation;
-   e_config_domain_save("module.convertible", config_edd, config);
+   convertible_config->disable_keyboard_on_rotation = config->disable_keyboard_on_rotation;
+   econvertible_config_save();
 }
 
 /**
@@ -51,9 +51,18 @@ _create_data(E_Config_Dialog *cfg EINA_UNUSED)
    E_Config_Dialog_Data *dialog_data;
 
    dialog_data = E_NEW(E_Config_Dialog_Data, 1);
-   dialog_data->config = malloc(sizeof(Convertible_Config));
-   dialog_data->config->disable_keyboard_on_rotation = conv_config->disable_keyboard_on_rotation;
-//   dialog_data->config->rotatable_screen_configuration = conv_config->rotatable_screen_configuration;
+   if (!dialog_data) return NULL;
+   dialog_data->config = E_NEW(Convertible_Config, 1);
+   if (!dialog_data->config)
+     {
+        free(dialog_data);
+        return NULL;
+     }
+   if (convertible_config)
+     {
+        dialog_data->config->version = convertible_config->version;
+        dialog_data->config->disable_keyboard_on_rotation = convertible_config->disable_keyboard_on_rotation;
+     }
 
    DBG("disable_keyboard_on_rotation %d", dialog_data->config->disable_keyboard_on_rotation);
    return dialog_data;
@@ -68,6 +77,7 @@ _create_data(E_Config_Dialog *cfg EINA_UNUSED)
 static void
 _free_data(E_Config_Dialog *c EINA_UNUSED, E_Config_Dialog_Data *dialog_data)
 {
+   if (!dialog_data) return;
    free(dialog_data->config);
    free(dialog_data);
 }
@@ -143,27 +153,32 @@ void
 econvertible_config_init(void)
 {
    _econvertible_config_dd_new();
-   conv_config = e_config_domain_load("module.econvertible", config_edd);
+   convertible_config = e_config_domain_load("module.convertible", config_edd);
 
    //   Check version
-   if (conv_config && !e_util_module_config_check(_("Convertible Module"),
-                                                conv_config->version,
-                                                MOD_CONFIG_FILE_VERSION))
+   if (convertible_config && !e_util_module_config_check(_("Convertible Module"),
+                                                         convertible_config->version,
+                                                         MOD_CONFIG_FILE_VERSION))
    {
-      free(conv_config);
-      return;
+      E_FREE(convertible_config);
    }
 
-
-   if (!conv_config)
+   if (!convertible_config)
    {
-      conv_config = E_NEW(Convertible_Config, 1);
-      conv_config->disable_keyboard_on_rotation = 1;
-//      conv_config->rotatable_screen_configuration = NULL;
+      convertible_config = E_NEW(Convertible_Config, 1);
+      if (!convertible_config) return;
+      convertible_config->disable_keyboard_on_rotation = 1;
    }
 
-   conv_config->version = MOD_CONFIG_FILE_VERSION;
+   convertible_config->version = MOD_CONFIG_FILE_VERSION;
    DBG("Config loaded");
+}
+
+void
+econvertible_config_save(void)
+{
+   if (convertible_config && config_edd)
+     e_config_domain_save("module.convertible", config_edd, convertible_config);
 }
 
 void econvertible_config_shutdown(void)

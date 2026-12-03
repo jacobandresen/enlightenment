@@ -16,12 +16,13 @@ _update_instances(const Instance *current_instance)
       if (current_instance != instance)
         {
           instance->locked_position = current_instance->locked_position;
+          instance->disabled_keyboard = current_instance->disabled_keyboard;
+          if (!instance->o_button) continue;
           if (instance->locked_position == EINA_TRUE)
             edje_object_signal_emit(instance->o_button, "e,lock,rotation,icon", "convertible/tablet");
           else
             edje_object_signal_emit(instance->o_button, "e,unlock,rotation,icon", "convertible/tablet");
 
-          instance->disabled_keyboard = current_instance->disabled_keyboard;
           if (instance->disabled_keyboard == EINA_TRUE)
             edje_object_signal_emit(instance->o_button, "e,disable,keyboard,icon", "convertible/input");
           else

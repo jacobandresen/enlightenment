@@ -18,7 +18,7 @@ Instance *inst;
 
 // Configuration
 extern Convertible_Config *convertible_config;
-static E_Config_DD *config_edd;
+static char *theme_overlay_path = NULL;
 
 // Logger
 int _convertible_log_dom;
@@ -100,15 +100,19 @@ _gc_shutdown(E_Gadcon_Client *gcc)
    Instance *instance;
 
    if (!(instance = gcc->data)) return;
+   gcc->data = NULL;
    instances = eina_list_remove(instances, instance);
    instance->accelerometer = NULL;
 
    // Remove callbacks
    DBG("Removing EDJE callbacks");
-   edje_object_signal_callback_del(instance->o_button, "lock,rotation", "tablet", _rotation_signal_cb);
-   edje_object_signal_callback_del(instance->o_button, "unlock,rotation", "tablet", _rotation_signal_cb);
-   edje_object_signal_callback_del(instance->o_button, "enable,keyboard", "keyboard", _keyboard_signal_cb);
-   edje_object_signal_callback_del(instance->o_button, "disable,keyboard", "keyboard", _keyboard_signal_cb);
+   edje_object_signal_callback_del(instance->o_button, "e,lock,rotation", "tablet", _rotation_signal_cb);
+   edje_object_signal_callback_del(instance->o_button, "e,unlock,rotation", "tablet", _rotation_signal_cb);
+   edje_object_signal_callback_del(instance->o_button, "e,enable,keyboard", "input", _keyboard_signal_cb);
+   edje_object_signal_callback_del(instance->o_button, "e,disable,keyboard", "input", _keyboard_signal_cb);
+
+   if ((inst) && (inst->o_button == instance->o_button))
+     inst->o_button = NULL;
 
    evas_object_del(instance->o_button);
 
@@ -241,51 +245,79 @@ _cb_properties_changed(void *data, const Eldbus_Message *msg)
    Eldbus_Message_Iter *array, *invalidate;
    char *iface;
 
+   if ((!current_instance) || (!current_instance->accelerometer) ||
+       (!current_instance->accelerometer->sensor_proxy))
+     return;
+
    if (!eldbus_message_arguments_get(msg, "sa{sv}as", &iface, &array, &invalidate))
       ERR("Error getting data from properties changed signal.");
    // Given that the property changed, let's get the new value
-   Eldbus_Pending *pending_operation = eldbus_proxy_property_get(current_instance->accelerometer->sensor_proxy,
-                                                                 "AccelerometerOrientation",
-                                                                 on_accelerometer_orientation, current_instance);
-   if (!pending_operation)
+   E_FREE_FUNC(current_instance->accelerometer->pending_orientation, eldbus_pending_cancel);
+   current_instance->accelerometer->pending_orientation =
+     eldbus_proxy_property_get(current_instance->accelerometer->sensor_proxy,
+                               "AccelerometerOrientation",
+                               on_accelerometer_orientation, current_instance);
+   if (!current_instance->accelerometer->pending_orientation)
       ERR("Error: could not get property AccelerometerOrientation");
 }
 
 E_API void *
 e_modapi_init(E_Module *m)
 {
+   char buf[PATH_MAX];
+
    // Initialise the logger
    _convertible_log_dom = eina_log_domain_register("convertible", EINA_COLOR_LIGHTBLUE);
    convertible_module = m;
 
-   char theme_overlay_path[PATH_MAX];
-   snprintf(theme_overlay_path, sizeof(theme_overlay_path), "%s/e-module-convertible.edj", convertible_module->dir);
-   elm_theme_extension_add(NULL, theme_overlay_path);
+   snprintf(buf, sizeof(buf), "%s/e-module-convertible.edj", convertible_module->dir);
+   free(theme_overlay_path);
+   theme_overlay_path = strdup(buf);
+   if (theme_overlay_path)
+     elm_theme_extension_add(NULL, theme_overlay_path);
 
    econvertible_config_init();
 
    // Config DBus
    DbusAccelerometer *accelerometer = sensor_proxy_init();
    inst = E_NEW(Instance, 1);
+   if (!inst)
+     {
+        sensor_proxy_shutdown();
+        econvertible_config_shutdown();
+        if (theme_overlay_path)
+          {
+             elm_theme_extension_del(NULL, theme_overlay_path);
+             E_FREE(theme_overlay_path);
+          }
+        convertible_module = NULL;
+        eina_log_domain_unregister(_convertible_log_dom);
+        _convertible_log_dom = -1;
+        return NULL;
+     }
    inst->accelerometer = accelerometer;
    inst->locked_position = EINA_FALSE;
    inst->disabled_keyboard = EINA_FALSE;
 
    // Making sure we rotate the screen to the current orientation coming from the sensor
-   inst->accelerometer->pending_orientation = eldbus_proxy_property_get(inst->accelerometer->sensor_proxy,
-                                                                 "AccelerometerOrientation",
-                                                                 on_accelerometer_orientation, inst);
-   if (!inst->accelerometer->pending_orientation)
-   {
-      ERR("Error: could not get property AccelerometerOrientation");
-   }
+   if ((accelerometer) && (accelerometer->sensor_proxy))
+     {
+        accelerometer->pending_orientation = eldbus_proxy_property_get(accelerometer->sensor_proxy,
+                                                                       "AccelerometerOrientation",
+                                                                       on_accelerometer_orientation, inst);
+        if (!accelerometer->pending_orientation)
+          ERR("Error: could not get property AccelerometerOrientation");
+     }
 
    // Set the callback for property changed event
-   accelerometer->dbus_property_changed_sh = eldbus_proxy_signal_handler_add(accelerometer->sensor_proxy_properties,
-                                                                    "PropertiesChanged",
-                                                                    _cb_properties_changed, inst);
-   if (!accelerometer->dbus_property_changed_sh)
-      ERR("Error: could not add the signal handler for PropertiesChanged");
+   if ((accelerometer) && (accelerometer->sensor_proxy_properties))
+     {
+        accelerometer->dbus_property_changed_sh = eldbus_proxy_signal_handler_add(accelerometer->sensor_proxy_properties,
+                                                                                  "PropertiesChanged",
+                                                                                  _cb_properties_changed, inst);
+        if (!accelerometer->dbus_property_changed_sh)
+          ERR("Error: could not add the signal handler for PropertiesChanged");
+     }
 
    // Screen related part
    E_Zone *zone;
@@ -298,6 +330,7 @@ e_modapi_init(E_Module *m)
       {
       // Get the screen for the zone
       E_Randr2_Screen *screen = e_randr2_screen_id_find(zone->randr2_id);
+      if (!screen) continue;
       DBG("name randr2 id %s", zone->randr2_id);
       DBG("rot_90 %i", screen->info.can_rot_90);
 
@@ -335,24 +368,40 @@ e_modapi_init(E_Module *m)
 E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
-   INF("Freeing configuration");
-   econvertible_config_shutdown();
+   E_Config_Dialog *cfd;
 
+   while ((cfd = e_config_dialog_get("E", "windows/convertible")))
+     e_object_del(E_OBJECT(cfd));
+
+   e_gadcon_provider_unregister(&_gadcon_class);
    e_configure_registry_item_del("extensions/convertible");
 
    // Shutdown Dbus
    sensor_proxy_shutdown();
 
    // Remove screen info
-   char *element;
-   EINA_LIST_FREE(inst->randr2_ids, element)
-      free(element);
+   if (inst)
+     {
+        char *element;
 
-   free(inst);
+        instances = eina_list_remove(instances, inst);
+        EINA_LIST_FREE(inst->randr2_ids, element)
+          free(element);
+        E_FREE(inst);
+     }
+   instances = eina_list_free(instances);
+
+   if (theme_overlay_path)
+     {
+        elm_theme_extension_del(NULL, theme_overlay_path);
+        E_FREE(theme_overlay_path);
+     }
+
+   INF("Freeing configuration");
+   econvertible_config_shutdown();
 
    INF("Shutting down the module");
    convertible_module = NULL;
-   e_gadcon_provider_unregister(&_gadcon_class);
 
    // Removing logger
    DBG("Removing the logger");
@@ -365,9 +414,6 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
 E_API int
 e_modapi_save(E_Module *m EINA_UNUSED)
 {
-   if (convertible_config)
-   {
-      e_config_domain_save("module.convertible", config_edd, convertible_config);
-   }
+   econvertible_config_save();
    return 1;
 }

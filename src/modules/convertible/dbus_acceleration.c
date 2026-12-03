@@ -80,35 +80,49 @@ _fetch_X_device_input_number(void)
     // I need to submit my patch to add getters for other XIDeviceInfo fields, like raster mentioned in his commit.
     const char *dev_name;
     char **property_name;
-    int dev_num = ecore_x_input_device_num_get();
+    int dev_num;
     int dev_number = -1;
+
+#ifdef HAVE_WAYLAND_ONLY
+    return -1;
+#else
+    if (e_comp->comp_type != E_PIXMAP_TYPE_X)
+      return -1;
+
+    dev_num = ecore_x_input_device_num_get();
 
     for (int dev_counter = 0; dev_counter < dev_num; dev_counter++)
     {
         dev_name = ecore_x_input_device_name_get(dev_counter);
         // Less horrible hack that relies on the presence of a property containing the work Calibration
-        DBG("Found device with name %s", dev_name);
-        int num_properties;
+        DBG("Found device with name %s", dev_name ? dev_name : "(null)");
+        int num_properties = 0;
         property_name = ecore_x_input_device_properties_list(dev_counter, &num_properties);
         DBG("Found %d properties", num_properties);
+        if (!property_name) continue;
         char **iterator = property_name;
         int is_correct_device = _is_device_a_touch_pointer(dev_counter, num_properties, iterator);
-        if (is_correct_device == EINA_FALSE)
-            continue;
-        iterator = property_name;
+        if (is_correct_device != EINA_FALSE)
+          {
+             iterator = property_name;
+             for (int i = 0; i < num_properties; i++)
+               {
+                  if (!strcmp(*iterator, CTM_name))
+                    {
+                       dev_number = dev_counter;
+                       DBG("Setting device: %d", dev_number);
+                       break;
+                    }
+                  iterator++;
+               }
+          }
         for (int i = 0; i < num_properties; i++)
-        {
-            if (!strcmp(*iterator, CTM_name))
-            {
-                dev_number = dev_counter;
-                DBG("Setting device: %d", dev_number);
-                break;
-            }
-            iterator++;
-        }
+          free(property_name[i]);
+        free(property_name);
     }
 
     return dev_number;
+#endif
 }
 
 
@@ -163,7 +177,7 @@ _fetch_and_rotate_screen(const char* randr_id, screen_rotation orientation)
         }
 
         result = ecore_x_input_device_property_get(x_dev_num, CTM_name, &num_ret, &format_ret, &unit_size_ret);
-        if (result)
+        if ((result) && (num_ret >= 9) && (unit_size_ret == 32))
         {
             DBG("Device with coordinates transformation matrix");
             // format_ret of 116 -> ECORE_X_ATOM_FLOAT
@@ -184,39 +198,6 @@ _fetch_and_rotate_screen(const char* randr_id, screen_rotation orientation)
 }
 
 /**
- * Helper to get the interface
- * */
-static Eldbus_Proxy *
-_get_dbus_interface(const char *IFACE)
-{
-    DBG("Working on interface: %s", IFACE);
-    Eldbus_Connection *conn;
-    Eldbus_Object *obj;
-    Eldbus_Proxy *sensor_proxy;
-
-    conn = eldbus_connection_get(ELDBUS_CONNECTION_TYPE_SYSTEM);
-    if (!conn)
-    {
-        ERR("Error: could not get system bus");
-        return NULL;
-    }
-    obj = eldbus_object_get(conn, EFL_DBUS_ACC_BUS, EFL_DBUS_ACC_PATH);
-    if (!obj)
-    {
-        ERR("Error: could not get object");
-        return NULL;
-    }
-    sensor_proxy = eldbus_proxy_get(obj, IFACE);
-    if (!sensor_proxy)
-    {
-        ERR("Error: could not get proxy for interface %s", IFACE);
-        return NULL;
-    }
-
-    return sensor_proxy;
-}
-
-/**
  * Helper function to extract ta boolean property from the message
  * @param msg The message coming from the get property invocation
  * @param variant
@@ -229,25 +210,23 @@ _access_bool_property(const Eldbus_Message *msg, Eldbus_Message_Iter **variant, 
     char *type;
     Eina_Bool res = EINA_TRUE;
 
-    if (!eldbus_message_arguments_get(msg, "v", variant))
+    if (!eldbus_message_arguments_get(msg, "v", variant) || !(*variant))
     {
         WARN("Error getting arguments.");
-        res = EINA_FALSE;
+        return EINA_FALSE;
     }
     type = eldbus_message_iter_signature_get((*variant));
     if (type == NULL)
     {
         WARN("Unable to get the type.");
-        res = EINA_FALSE;
-        return res;
+        return EINA_FALSE;
     }
 
     if (type[0] != 'b')
     {
         WARN("Expected type is int.");
-        res = EINA_FALSE;
         free(type);
-        return res;
+        return EINA_FALSE;
     }
     if (type[1])
     {
@@ -289,14 +268,18 @@ _on_accelerometer_released(void *data EINA_UNUSED, const Eldbus_Message *msg, El
 /**
  * Callback definition to handle the execution of the ClaimAccelerometer() method of DBUS
  * interface net.hadess.SensorProxy
- * @param data not used
+ * @param data DbusAccelerometer
  * @param msg The message
  * @param pending
  */
 static void
-_on_accelerometer_claimed(void *data EINA_UNUSED, const Eldbus_Message *msg, Eldbus_Pending *pending EINA_UNUSED)
+_on_accelerometer_claimed(void *data, const Eldbus_Message *msg, Eldbus_Pending *pending)
 {
     const char *errname, *errmsg;
+    DbusAccelerometer *accelerometer = data;
+
+    if ((accelerometer) && (accelerometer->pending_acc_claim == pending))
+      accelerometer->pending_acc_claim = NULL;
 
     INF("Going to claim the accelerometer_dbus");
     if (eldbus_message_error_get(msg, &errname, &errmsg))
@@ -314,19 +297,25 @@ _on_accelerometer_claimed(void *data EINA_UNUSED, const Eldbus_Message *msg, Eld
  * @param pending
  */
 static void
-_on_has_accelerometer(void *data, const Eldbus_Message *msg, Eldbus_Pending *pending EINA_UNUSED)
+_on_has_accelerometer(void *data, const Eldbus_Message *msg, Eldbus_Pending *pending)
 {
     const char *errname, *errmsg;
     Eina_Bool has_accelerometer = EINA_FALSE;
     Eldbus_Message_Iter *variant = NULL;
+    DbusAccelerometer *accelerometer = data;
+
+    if ((accelerometer) && (accelerometer->pending_has_orientation == pending))
+      accelerometer->pending_has_orientation = NULL;
 
     if (eldbus_message_error_get(msg, &errname, &errmsg))
     {
         ERR("Error: %s %s", errname, errmsg);
+        return;
     }
 
-    _access_bool_property(msg, &variant, &has_accelerometer);
-    DbusAccelerometer *accelerometer = data;
+    if (!_access_bool_property(msg, &variant, &has_accelerometer))
+      return;
+    if (!accelerometer) return;
     accelerometer->has_accelerometer = has_accelerometer;
     DBG("Has Accelerometer: %d", accelerometer->has_accelerometer);
 }
@@ -341,15 +330,31 @@ sensor_proxy_init(void)
       INF("We already have a struct filled");
       return accelerometer_dbus;
    }
-   accelerometer_dbus  = calloc(1, sizeof(DbusAccelerometer));
+   accelerometer_dbus = calloc(1, sizeof(DbusAccelerometer));
    EINA_SAFETY_ON_NULL_RETURN_VAL(accelerometer_dbus, NULL);
 
    // The next line is probably redundant
    accelerometer_dbus->orientation = UNDEFINED;
 
    INF("Getting dbus interfaces");
-   accelerometer_dbus->sensor_proxy = _get_dbus_interface(EFL_DBUS_ACC_IFACE);
-   accelerometer_dbus->sensor_proxy_properties = _get_dbus_interface(ELDBUS_FDO_INTERFACE_PROPERTIES);
+   accelerometer_dbus->conn = eldbus_connection_get(ELDBUS_CONNECTION_TYPE_SYSTEM);
+   if (!accelerometer_dbus->conn)
+     {
+        ERR("Error: could not get system bus");
+        return accelerometer_dbus;
+     }
+   accelerometer_dbus->obj = eldbus_object_get(accelerometer_dbus->conn,
+                                               EFL_DBUS_ACC_BUS,
+                                               EFL_DBUS_ACC_PATH);
+   if (!accelerometer_dbus->obj)
+     {
+        ERR("Error: could not get object");
+        return accelerometer_dbus;
+     }
+   accelerometer_dbus->sensor_proxy = eldbus_proxy_get(accelerometer_dbus->obj,
+                                                       EFL_DBUS_ACC_IFACE);
+   accelerometer_dbus->sensor_proxy_properties =
+     eldbus_proxy_get(accelerometer_dbus->obj, ELDBUS_FDO_INTERFACE_PROPERTIES);
    if (accelerometer_dbus->sensor_proxy == NULL)
    {
       ERR("Unable to get the proxy for interface %s", EFL_DBUS_ACC_IFACE);
@@ -379,21 +384,25 @@ sensor_proxy_init(void)
 void
 sensor_proxy_shutdown(void)
 {
+   if (!accelerometer_dbus) return;
+
    INF("Removing signal handler dbus_property_changed_sh");
-   eldbus_signal_handler_del(accelerometer_dbus->dbus_property_changed_sh);
+   E_FREE_FUNC(accelerometer_dbus->dbus_property_changed_sh, eldbus_signal_handler_del);
+   E_FREE_FUNC(accelerometer_dbus->pending_has_orientation, eldbus_pending_cancel);
+   E_FREE_FUNC(accelerometer_dbus->pending_orientation, eldbus_pending_cancel);
+   E_FREE_FUNC(accelerometer_dbus->pending_acc_claim, eldbus_pending_cancel);
+   E_FREE_FUNC(accelerometer_dbus->pending_acc_crelease, eldbus_pending_cancel);
 
-   // TODO Should to this and wait for the release before continuing
    INF("Freeing convertible resources");
-   accelerometer_dbus->pending_acc_crelease = eldbus_proxy_call(accelerometer_dbus->sensor_proxy, "ReleaseAccelerometer", _on_accelerometer_released, accelerometer_dbus, -1, "");
-   if (accelerometer_dbus)
-   {
-      e_object_del(E_OBJECT(accelerometer_dbus));
-      free(accelerometer_dbus);
-      accelerometer_dbus = NULL;
-   }
+   if (accelerometer_dbus->sensor_proxy)
+     eldbus_proxy_call(accelerometer_dbus->sensor_proxy, "ReleaseAccelerometer",
+                       _on_accelerometer_released, NULL, -1, "");
 
-   DBG("Shutting down ELDBUS");
-   eldbus_shutdown();
+   E_FREE_FUNC(accelerometer_dbus->sensor_proxy_properties, eldbus_proxy_unref);
+   E_FREE_FUNC(accelerometer_dbus->sensor_proxy, eldbus_proxy_unref);
+   E_FREE_FUNC(accelerometer_dbus->obj, eldbus_object_unref);
+   E_FREE_FUNC(accelerometer_dbus->conn, eldbus_connection_unref);
+   E_FREE(accelerometer_dbus);
 }
 
 /**
@@ -408,9 +417,10 @@ _access_string_property(const Eldbus_Message *msg, Eldbus_Message_Iter **variant
    screen_rotation rotation = UNDEFINED;
    char *type = NULL;
 
-   if (!eldbus_message_arguments_get(msg, "v", variant))
+   if (!eldbus_message_arguments_get(msg, "v", variant) || !(*variant))
    {
       WARN("Error getting arguments.");
+      return rotation;
    }
    type = eldbus_message_iter_signature_get((*variant));
    if (type == NULL)
@@ -429,10 +439,13 @@ _access_string_property(const Eldbus_Message *msg, Eldbus_Message_Iter **variant
       WARN("It is a complex type, not handle yet.");
    }
 
-   const char *string_property_value;
-   if (!eldbus_message_iter_arguments_get(*variant, "s", &string_property_value))
+   const char *string_property_value = NULL;
+   if (!eldbus_message_iter_arguments_get(*variant, "s", &string_property_value) ||
+       !string_property_value)
    {
       WARN("error in eldbus_message_iter_arguments_get()");
+      free(type);
+      return rotation;
    }
 
    if (strcmp(ACCELEROMETER_ORIENTATION_RIGHT, string_property_value) == 0)
@@ -449,10 +462,14 @@ _access_string_property(const Eldbus_Message *msg, Eldbus_Message_Iter **variant
 }
 
 void
-on_accelerometer_orientation(void *data, const Eldbus_Message *msg, Eldbus_Pending *pending EINA_UNUSED)
+on_accelerometer_orientation(void *data, const Eldbus_Message *msg, Eldbus_Pending *pending)
 {
    INF("New orientation received");
    Instance *inst = data;
+
+   if ((!inst) || (!inst->accelerometer)) return;
+   if (inst->accelerometer->pending_orientation == pending)
+     inst->accelerometer->pending_orientation = NULL;
 
    if (inst->locked_position == EINA_TRUE)
    {

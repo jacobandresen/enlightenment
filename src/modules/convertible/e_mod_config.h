@@ -35,6 +35,8 @@ e_int_config_convertible_module(Evas_Object *comp, const char *p);
 void
 econvertible_config_init(void);
 void
+econvertible_config_save(void);
+void
 econvertible_config_shutdown(void);
 
 #endif //E_GADGET_CONVERTIBLE_E_MOD_CONFIG_H
