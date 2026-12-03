@@ -92,21 +92,20 @@ _e_text_input_method_context_grab_set(E_Input_Method_Context *context, Eina_Bool
    if (set == context->kbd.grabbed)
      return;
 
-   context->kbd.grabbed = set;
-
    if (set)
      {
+        if (!e_comp_grab_input(0, 1)) return;
+        context->kbd.grabbed = EINA_TRUE;
         E_LIST_HANDLER_APPEND(context->kbd.handlers, ECORE_EVENT_KEY_DOWN,
                               _e_text_input_method_context_ecore_cb_key_down,
                               context);
         E_LIST_HANDLER_APPEND(context->kbd.handlers, ECORE_EVENT_KEY_UP,
                               _e_text_input_method_context_ecore_cb_key_up,
                               context);
-
-        e_comp_grab_input(0, 1);
      }
    else
      {
+        context->kbd.grabbed = EINA_FALSE;
         E_FREE_LIST(context->kbd.handlers, ecore_event_handler_del);
         e_comp_ungrab_input(0, 1);
      }
@@ -117,14 +116,13 @@ _e_text_input_deactivate(E_Text_Input *text_input, E_Input_Method *input_method)
 {
    if (input_method->model == text_input)
      {
-        if ((input_method->context) && (input_method->resource))
+        if (input_method->context)
           {
-             if (input_method->context)
-               _e_text_input_method_context_grab_set(input_method->context,
-                                                     EINA_FALSE);
-
-             zwp_input_method_v1_send_deactivate(input_method->resource,
-                                             input_method->context->resource);
+             _e_text_input_method_context_grab_set(input_method->context,
+                                                   EINA_FALSE);
+             if (input_method->resource)
+               zwp_input_method_v1_send_deactivate(input_method->resource,
+                                                   input_method->context->resource);
           }
 
         input_method->model = NULL;
