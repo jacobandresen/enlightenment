@@ -2325,13 +2325,15 @@ _e_fwin_path(void *data, E_Menu *m EINA_UNUSED, E_Menu_Item *mi EINA_UNUSED)
    Ecore_Window xwin;
 
    path = e_fm2_real_path_get(data);
+   if (!path) return;
    page = evas_object_data_get(data, "fm_page");
    if (page->fwin->win)
      xwin = elm_win_window_id_get(page->fwin->win);
    else
      xwin = e_comp->ee_win;
 #ifndef HAVE_WAYLAND_ONLY
-   ecore_x_selection_clipboard_set(xwin, path, strlen(path) + 1);
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     ecore_x_selection_clipboard_set(xwin, path, strlen(path) + 1);
 #endif
 }
 
