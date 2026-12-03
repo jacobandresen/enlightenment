@@ -343,8 +343,11 @@ _gl_item_single_text_get(void *data, Evas_Object *obj EINA_UNUSED, const char *p
 
    if (!strcmp(part, "elm.text"))
      {
-        char *s = malloc(strlen(pkg->name) + strlen(pkg->version) + 2);
-        sprintf(s, "%s %s", pkg->name, pkg->version);
+        const char *name = pkg->name ? pkg->name : "";
+        const char *ver = pkg->version ? pkg->version : "";
+        char *s = malloc(strlen(name) + strlen(ver) + 2);
+        if (!s) return NULL;
+        sprintf(s, "%s %s", name, ver);
         return s;
      }
 
@@ -669,6 +672,25 @@ _signal_repo_detail_cb(void *data, const Eldbus_Message *msg)
 }
 
 static void
+_transaction_clear(E_PackageKit_Module_Context *ctxt)
+{
+   Eldbus_Object *obj;
+
+   if (ctxt->transaction_props)
+     {
+        obj = eldbus_proxy_object_get(ctxt->transaction_props);
+        E_FREE_FUNC(ctxt->transaction_props, eldbus_proxy_unref);
+        E_FREE_FUNC(obj, eldbus_object_unref);
+     }
+   if (ctxt->transaction)
+     {
+        obj = eldbus_proxy_object_get(ctxt->transaction);
+        E_FREE_FUNC(ctxt->transaction, eldbus_proxy_unref);
+        E_FREE_FUNC(obj, eldbus_object_unref);
+     }
+}
+
+static void
 _signal_cache_finished_cb(void *data, const Eldbus_Message *msg)
 {  /* Finished ('u'exit, 'u'runtime) */
    E_PackageKit_Module_Context *ctxt = data;
@@ -676,15 +698,12 @@ _signal_cache_finished_cb(void *data, const Eldbus_Message *msg)
 
    //DBG("PKGKIT: Cache Finished CB");
 
+   _transaction_clear(ctxt);
    if (eldbus_message_error_get(msg, &error, &error_msg))
      {
         _store_error(ctxt, error_msg);
         return;
      }
-
-   Eldbus_Object *obj = eldbus_proxy_object_get(ctxt->transaction);
-   E_FREE_FUNC(ctxt->transaction, eldbus_proxy_unref);
-   E_FREE_FUNC(obj, eldbus_object_unref);
 
    packagekit_create_transaction_and_exec(ctxt, packagekit_get_updates);
 }
@@ -699,11 +718,27 @@ packagekit_refresh_cache(E_PackageKit_Module_Context *ctxt, const char *transact
    ctxt->config->last_update = ecore_time_unix_get();
 
    obj = eldbus_object_get(ctxt->conn, "org.freedesktop.PackageKit", transaction);
+   if (!obj)
+     {
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction object");
+        return;
+     }
    proxy = eldbus_proxy_get(obj, "org.freedesktop.PackageKit.Transaction");
+   if (!proxy)
+     {
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction proxy");
+        return;
+     }
    _set_interactive_hint(ctxt, proxy);
    pending = eldbus_proxy_call(proxy, "RefreshCache", null_cb, ctxt, -1, "b", 1);
    if (!pending)
      {
+        eldbus_proxy_unref(proxy);
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
         _store_error(ctxt, "could not call RefreshCache()");
         return;
      }
@@ -782,15 +817,13 @@ _signal_finished_cb(void *data, const Eldbus_Message *msg)
    const char *error, *error_msg;
    E_PackageKit_Module_Context *ctxt = data;
 
+   _transaction_clear(ctxt);
    if (eldbus_message_error_get(msg, &error, &error_msg))
      {
         _store_error(ctxt, error_msg);
         return;
      }
 
-   Eldbus_Object *obj = eldbus_proxy_object_get(ctxt->transaction);
-   E_FREE_FUNC(ctxt->transaction, eldbus_proxy_unref);
-   E_FREE_FUNC(obj, eldbus_object_unref);
    E_FREE_FUNC(ctxt->error, eina_stringshare_del);
 
    //DBG("PKGKIT: PackageFinished");
@@ -807,13 +840,29 @@ packagekit_get_updates(E_PackageKit_Module_Context *ctxt, const char *transactio
    E_PackageKit_Package *pkg;
 
    obj = eldbus_object_get(ctxt->conn, "org.freedesktop.PackageKit", transaction);
+   if (!obj)
+     {
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction object");
+        return;
+     }
    proxy = eldbus_proxy_get(obj, "org.freedesktop.PackageKit.Transaction");
+   if (!proxy)
+     {
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction proxy");
+        return;
+     }
    if (PKITV07)
      pending = eldbus_proxy_call(proxy, "GetUpdates", null_cb, ctxt, -1, "s", "none");
    else
      pending = eldbus_proxy_call(proxy, "GetUpdates", null_cb, ctxt, -1, "t", 1);
    if (!pending)
      {
+        eldbus_proxy_unref(proxy);
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
         _store_error(ctxt, "could not call GetUpdates()");
         return;
      }
@@ -828,6 +877,7 @@ packagekit_get_updates(E_PackageKit_Module_Context *ctxt, const char *transactio
         E_FREE_FUNC(pkg->name, eina_stringshare_del);
         E_FREE_FUNC(pkg->version, eina_stringshare_del);
         E_FREE_FUNC(pkg->summary, eina_stringshare_del);
+        E_FREE(pkg);
      }
 }
 
@@ -869,9 +919,7 @@ _signal_update_finished_cb(void *data, const Eldbus_Message *msg)
    else
      E_FREE_FUNC(ctxt->error, eina_stringshare_del);
 
-   Eldbus_Object *obj = eldbus_proxy_object_get(ctxt->transaction);
-   E_FREE_FUNC(ctxt->transaction, eldbus_proxy_unref);
-   E_FREE_FUNC(obj, eldbus_object_unref);
+   _transaction_clear(ctxt);
 }
 
 void
@@ -888,9 +936,30 @@ packagekit_update_packages(E_PackageKit_Module_Context *ctxt, const char *transa
    L("PKIT: UpdatePackages (t:%s)", transaction);
 
    obj = eldbus_object_get(ctxt->conn, "org.freedesktop.PackageKit", transaction);
+   if (!obj)
+     {
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction object");
+        return;
+     }
    proxy = eldbus_proxy_get(obj, "org.freedesktop.PackageKit.Transaction");
+   if (!proxy)
+     {
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not get transaction proxy");
+        return;
+     }
    _set_interactive_hint(ctxt, proxy);
    msg = eldbus_proxy_method_call_new(proxy, "UpdatePackages");
+   if (!msg)
+     {
+        eldbus_proxy_unref(proxy);
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
+        _store_error(ctxt, "could not create UpdatePackages() call");
+        return;
+     }
    iter = eldbus_message_iter_get(msg);
    eldbus_message_iter_arguments_append(iter, "tas",
                                         PK_TRANSACTION_FLAG_ENUM_ONLY_TRUSTED,
@@ -908,6 +977,9 @@ packagekit_update_packages(E_PackageKit_Module_Context *ctxt, const char *transa
    pending = eldbus_proxy_send(proxy, msg, null_cb, ctxt, -1);
    if (!pending)
      {
+        eldbus_proxy_unref(proxy);
+        eldbus_object_unref(obj);
+        _transaction_clear(ctxt);
         _store_error(ctxt, "could not call UpdatePackages()");
         return;
      }
@@ -927,9 +999,10 @@ _transaction_changed_props_iter(void *data, const void *key,
 
    if (!strcmp(key, "Percentage"))
      {
-        int val_int;
-        eldbus_message_iter_basic_get(val, &val_int);
-        packagekit_progress_percentage_update(ctxt, val_int);
+        unsigned int val_uint = 0;
+
+        if (eldbus_message_iter_arguments_get(val, "u", &val_uint))
+          packagekit_progress_percentage_update(ctxt, (int)val_uint);
      }
 }
 
@@ -988,14 +1061,24 @@ _transaction_created_cb(void *data, const Eldbus_Message *msg, Eldbus_Pending *p
      }
 
    // monitor the "Percentage" property to update the progress bar
+   _transaction_clear(ctxt);
    obj = eldbus_object_get(ctxt->conn, "org.freedesktop.PackageKit", trans_path);
-   proxy = eldbus_proxy_get(obj, "org.freedesktop.DBus.Properties");
-   eldbus_proxy_signal_handler_add(proxy, "PropertiesChanged",
-                                   _signal_transaction_props_changed_cb, ctxt);
+   if (obj)
+     {
+        proxy = eldbus_proxy_get(obj, "org.freedesktop.DBus.Properties");
+        if (proxy)
+          {
+             eldbus_proxy_signal_handler_add(proxy, "PropertiesChanged",
+                                             _signal_transaction_props_changed_cb, ctxt);
+             ctxt->transaction_props = proxy;
+          }
+        else
+          eldbus_object_unref(obj);
+     }
 
    // call the operation function
    func = eldbus_pending_data_get(pending, "func");
-   func(ctxt, trans_path);
+   if (func) func(ctxt, trans_path);
 
    // update all the faces
    packagekit_icon_update(ctxt, EINA_TRUE);
@@ -1009,6 +1092,8 @@ packagekit_create_transaction_and_exec(E_PackageKit_Module_Context *ctxt,
    Eldbus_Pending *pending;
 
    //DBG("PKGKIT: Version: %d.%d.%d", ctxt->v_maj, ctxt->v_min, ctxt->v_mic);
+
+   if (!ctxt->packagekit) return;
 
    if (ctxt->transaction)
      {
@@ -1111,17 +1196,14 @@ packagekit_dbus_disconnect(E_PackageKit_Module_Context *ctxt)
 
    //DBG("PKGKIT: dbus_shutdown()");
 
-   if (ctxt->transaction)
+   _transaction_clear(ctxt);
+
+   if (ctxt->packagekit)
      {
-        // TODO abort the transaction ???
-        obj = eldbus_proxy_object_get(ctxt->transaction);
-        E_FREE_FUNC(ctxt->transaction, eldbus_proxy_unref);
+        obj = eldbus_proxy_object_get(ctxt->packagekit);
+        E_FREE_FUNC(ctxt->packagekit, eldbus_proxy_unref);
         E_FREE_FUNC(obj, eldbus_object_unref);
      }
 
-   obj = eldbus_proxy_object_get(ctxt->packagekit);
-   E_FREE_FUNC(ctxt->packagekit, eldbus_proxy_unref);
-   E_FREE_FUNC(obj, eldbus_object_unref);
-
-   eldbus_connection_unref(ctxt->conn);
+   E_FREE_FUNC(ctxt->conn, eldbus_connection_unref);
 }

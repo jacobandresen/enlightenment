@@ -66,6 +66,7 @@ typedef struct _E_PackageKit_Module_Context
    Eldbus_Connection *conn;
    Eldbus_Proxy *packagekit;
    Eldbus_Proxy *transaction;
+   Eldbus_Proxy *transaction_props;
    double transaction_progress;
 
    E_Config_DD *conf_edd;
