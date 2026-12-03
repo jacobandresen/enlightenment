@@ -398,7 +398,7 @@ _e_start_stdout_err_redir(const char *home)
    L("Enlightenment: See logs in: %s", logf);
    if (logfd < 0) return;
    LB(buf, sizeof(buf), "====== LOG START =====");
-   write(logfd, buf, strlen(buf));
+   if (write(logfd, buf, strlen(buf)) < 0) {}
    dup2(logfd, 1); // stdout to file
    dup2(logfd, 2); // stderr to file
 }
