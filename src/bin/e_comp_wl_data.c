@@ -856,13 +856,13 @@ static const struct wl_data_device_manager_interface _e_manager_interface =
 /* } */
 
 static void
-_e_comp_wl_data_cb_bind_manager(struct wl_client *client, void *data EINA_UNUSED, uint32_t version EINA_UNUSED, uint32_t id)
+_e_comp_wl_data_cb_bind_manager(struct wl_client *client, void *data EINA_UNUSED, uint32_t version, uint32_t id)
 {
    struct wl_resource *res;
    pid_t pid;
 
    /* try to create data manager resource */
-   res = wl_resource_create(client, &wl_data_device_manager_interface, 3, id);
+   res = wl_resource_create(client, &wl_data_device_manager_interface, version, id);
    if (!res)
      {
         ERR("Could not create data device manager");
@@ -936,7 +936,12 @@ _e_comp_wl_clipboard_source_save(void *data EINA_UNUSED, Ecore_Fd_Handler *handl
    /* extend contents buffer */
    if ((source->contents.alloc - source->contents.size) < CLIPBOARD_CHUNK)
      {
-        wl_array_add(&source->contents, CLIPBOARD_CHUNK);
+        if (!wl_array_add(&source->contents, CLIPBOARD_CHUNK))
+          {
+             e_comp_wl_clipboard_source_unref(source);
+             e_comp_wl->clipboard.source = NULL;
+             return ECORE_CALLBACK_CANCEL;
+          }
         source->contents.size -= CLIPBOARD_CHUNK;
      }
 
@@ -948,10 +953,13 @@ _e_comp_wl_clipboard_source_save(void *data EINA_UNUSED, Ecore_Fd_Handler *handl
      {
         ecore_main_fd_handler_del(handler);
         close(source->fd);
+        source->fd = -1;
         source->fd_handler = NULL;
      }
    else if (len < 0)
      {
+        if ((errno == EINTR) || (errno == EAGAIN))
+          return ECORE_CALLBACK_RENEW;
         e_comp_wl_clipboard_source_unref(source);
         e_comp_wl->clipboard.source = NULL;
      }
@@ -977,8 +985,13 @@ _e_comp_wl_clipboard_source_send_send(E_Comp_Wl_Data_Source *source, const char 
    clip_source = container_of(source, E_Comp_Wl_Clipboard_Source, data_source);
    if (!clip_source) return;
 
+   if ((!source->mime_types) || (!eina_array_count(source->mime_types)))
+     {
+        close(fd);
+        return;
+     }
    t = eina_array_data_get(source->mime_types, 0);
-   if (!strcmp(mime_type, t))
+   if ((t) && (!strcmp(mime_type, t)))
      _e_comp_wl_clipboard_offer_create(clip_source, fd);
    else
      close(fd);
@@ -1015,7 +1028,10 @@ _e_comp_wl_clipboard_selection_set(struct wl_listener *listener EINA_UNUSED, voi
      e_comp_wl_clipboard_source_unref(clip_source);
 
    e_comp_wl->clipboard.source = NULL;
+   if ((!sel_source->mime_types) || (!eina_array_count(sel_source->mime_types)))
+     return;
    mime_type = eina_array_data_get(sel_source->mime_types, 0);
+   if (!mime_type) return;
 
    if (pipe2(p, O_CLOEXEC) == -1)
      return;
@@ -1056,13 +1072,16 @@ e_comp_wl_data_device_send_enter(E_Client *ec)
         if (!data_device_res) return;
         offer_res = e_comp_wl_data_device_send_offer(ec);
         if (e_comp_wl->drag_source && (!offer_res)) return;
-        if (e_client_has_xwindow(e_comp_wl->drag_client))
+        if (drag_source && drag_source->offer)
           {
-             drag_source->offer->dnd_actions = drag_source->dnd_actions;
-             drag_source->offer->preferred_dnd_action = drag_source->current_dnd_action;
+             if (e_client_has_xwindow(e_comp_wl->drag_client))
+               {
+                  drag_source->offer->dnd_actions = drag_source->dnd_actions;
+                  drag_source->offer->preferred_dnd_action = drag_source->current_dnd_action;
+               }
+             data_offer_update_action(drag_source->offer);
           }
-        data_offer_update_action(drag_source->offer);
-        if (offer_res)
+        if (offer_res && drag_source)
           {
              if (wl_resource_get_version(offer_res) >= WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION)
                wl_data_offer_send_source_actions(offer_res, drag_source->dnd_actions);
@@ -1634,7 +1653,7 @@ e_comp_wl_clipboard_source_create(const char *mime_type, uint32_t serial, int fd
                         eina_stringshare_add(mime_type));
      }
 
-   if (fd > 0)
+   if (fd >= 0)
      {
         source->fd_handler =
           ecore_main_fd_handler_file_add(fd, ECORE_FD_READ | ECORE_FD_ERROR,
