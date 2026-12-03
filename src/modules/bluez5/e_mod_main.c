@@ -38,7 +38,12 @@ _mod_icon_set(Evas_Object *base, Eina_Bool gadget)
 static void
 _popup_del(Instance *inst)
 {
-   E_FREE_FUNC(inst->popup, e_object_del);
+   E_Gadcon_Popup *p;
+
+   if (!inst || !inst->popup) return;
+   p = inst->popup;
+   inst->popup = NULL;
+   e_object_del(E_OBJECT(p));
 }
 
 static void
@@ -352,7 +357,7 @@ ebluez5_device_prop_unlock_set(const char *address, Eina_Bool enable)
    if (enable)
      {
         dev = _device_prop_new(address);
-        dev->unlock = enable;
+        if (dev) dev->unlock = enable;
      }
 }
 
@@ -428,6 +433,9 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
      }
    e_system_handler_del("rfkill-list", _cb_rfkill_list, NULL);
    e_system_handler_del("rfkill-unblock", _cb_rfkill_unblock, NULL);
+   bz_shutdown();
+   ebluze5_popup_shutdown();
+
    EINA_LIST_FREE(ebluez5_config->adapters, ad)
      {
         eina_stringshare_del(ad->addr);
@@ -441,11 +449,9 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    free(ebluez5_config);
    ebluez5_config = NULL;
 
-   bz_shutdown();
-   ebluze5_popup_shutdown();
-
    E_CONFIG_DD_FREE(conf_edd);
    E_CONFIG_DD_FREE(conf_adapter_edd);
+   E_CONFIG_DD_FREE(conf_device_edd);
    return 1;
 }
 
