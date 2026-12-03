@@ -1893,13 +1893,14 @@ e_comp_grab_input(Eina_Bool mouse, Eina_Bool kbd)
    kbd = !!kbd;
    if (mouse || e_comp->input_mouse_grabs)
      mwin = e_comp->ee_win;
-   if (kbd || e_comp->input_mouse_grabs)
+   if (kbd || e_comp->input_key_grabs)
      kwin = e_comp->ee_win;
-   e_comp_override_add();
    if ((e_comp->input_mouse_grabs && e_comp->input_key_grabs) ||
        e_grabinput_get(mwin, 0, kwin))
      {
         E_Client *ec = e_client_focused_get();
+
+        e_comp_override_add();
 
         if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
           {
