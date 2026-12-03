@@ -16,6 +16,24 @@ const char *Status_Names[] = {
 
 static Context_Notifier_Host *ctx = NULL;
 
+static void
+_notifier_item_icon_menu_del(Notifier_Item_Icon *ii, E_Gadcon *gadcon)
+{
+   E_DBusMenu_Item *item;
+
+   if (!ii->menu) return;
+   item = e_object_data_get(E_OBJECT(ii->menu));
+   if (item)
+     {
+        e_object_data_set(E_OBJECT(ii->menu), NULL);
+        e_dbusmenu_item_unref(item);
+     }
+   e_menu_post_deactivate_callback_set(ii->menu, NULL, NULL);
+   e_object_del(E_OBJECT(ii->menu));
+   ii->menu = NULL;
+   if (gadcon) e_gadcon_locked_set(gadcon, 0);
+}
+
 void
 systray_notifier_item_free(Notifier_Item *item)
 {
@@ -34,9 +52,7 @@ systray_notifier_item_free(Notifier_Item *item)
           continue;
         if (ii->menu)
           {
-             e_menu_post_deactivate_callback_set(ii->menu, NULL, NULL);
-             e_object_del(E_OBJECT(ii->menu));
-             ii->menu = NULL;
+             _notifier_item_icon_menu_del(ii, host_inst->gadcon);
              e_menu_hide_all();
           }
         host_inst->ii_list = eina_inlist_remove(host_inst->ii_list,
@@ -87,14 +103,13 @@ image_load(const char *name, const char *path, uint32_t *imgdata, int w, int h, 
    if (path && path[0] && name)
      {
         char buf[PATH_MAX];
-        const char **theme, *themes[] =
-          {
-             e_config->icon_theme,
-             "hicolor",
-// hmm sometimes this is there
-//             "emblems",
-             NULL
-          };
+        const char *themes[3];
+        const char **theme;
+        int ti = 0;
+
+        if (e_config->icon_theme) themes[ti++] = e_config->icon_theme;
+        themes[ti++] = "hicolor";
+        themes[ti] = NULL;
 
         for (theme = themes; *theme; theme++)
           {
@@ -151,7 +166,7 @@ image_load(const char *name, const char *path, uint32_t *imgdata, int w, int h, 
         L("SYSTRAY: set icon theme %s", name);
         return;
      }
-   if (imgdata)
+   if (imgdata && (w > 0) && (h > 0))
      {
         Evas_Object *o;
 
@@ -159,7 +174,7 @@ image_load(const char *name, const char *path, uint32_t *imgdata, int w, int h, 
         o = evas_object_image_filled_add(evas_object_evas_get(image));
         evas_object_image_alpha_set(o, 1);
         evas_object_image_size_set(o, w, h);
-        evas_object_image_data_set(o, imgdata);
+        evas_object_image_data_copy_set(o, imgdata);
         e_icon_image_object_set(image, o);
      }
    else
@@ -196,7 +211,7 @@ _menu_post_deactivate(void *data, E_Menu *m)
         item = e_object_data_get(E_OBJECT(mi));
         if (item)
           {
-             e_object_data_set(E_OBJECT(m), NULL);
+             e_object_data_set(E_OBJECT(mi), NULL);
           }
         if (mi->submenu) e_menu_deactivate(mi->submenu);
      }
@@ -278,11 +293,7 @@ _clicked_item_cb(void *data, Evas *evas, Evas_Object *obj EINA_UNUSED, void *eve
    root_item = ii->item->dbus_item;
    EINA_SAFETY_ON_FALSE_RETURN(root_item->is_submenu);
    if (ii->menu)
-     {
-        e_menu_post_deactivate_callback_set(ii->menu, NULL, NULL);
-        e_object_del(E_OBJECT(ii->menu));
-        ii->menu = NULL;
-     }
+     _notifier_item_icon_menu_del(ii, gadcon);
    m = ii->menu = _item_submenu_new(root_item, NULL);
    e_gadcon_locked_set(gadcon, 1);
    e_menu_post_deactivate_callback_set(m, _menu_post_deactivate, gadcon);
@@ -342,6 +353,7 @@ image_scale(Instance_Notifier_Host *notifier_inst, Notifier_Item_Icon *ii)
         break;
      }
    sz = sz - 5;
+   if (sz < 1) sz = 1;
    evas_object_resize(ii->icon, sz, sz);
 }
 
@@ -453,11 +465,18 @@ systray_notifier_host_new(Instance *inst, E_Gadcon *gadcon)
 void
 systray_notifier_host_free(Instance_Notifier_Host *notifier)
 {
+   if (!notifier) return;
    while (notifier->ii_list)
      {
         Notifier_Item_Icon *ii = EINA_INLIST_CONTAINER_GET(notifier->ii_list, Notifier_Item_Icon);
         notifier->ii_list = eina_inlist_remove(notifier->ii_list,
                                                notifier->ii_list);
+        _notifier_item_icon_menu_del(ii, notifier->gadcon);
+        if (ii->icon)
+          {
+             systray_edje_box_remove(notifier->inst, ii->icon);
+             evas_object_del(ii->icon);
+          }
         free(ii);
      }
    ctx->instances = eina_inlist_remove(ctx->instances, EINA_INLIST_GET(notifier));
@@ -477,7 +496,13 @@ systray_notifier_host_shutdown(void)
 {
    Eldbus_Pending *p;
 
+   if (!ctx) return;
    EINA_LIST_FREE(ctx->pending, p) eldbus_pending_cancel(p);
+   while (ctx->item_list)
+     {
+        Notifier_Item *item = EINA_INLIST_CONTAINER_GET(ctx->item_list, Notifier_Item);
+        systray_notifier_item_free(item);
+     }
    systray_notifier_dbus_shutdown(ctx);
    free(ctx);
    ctx = NULL;
