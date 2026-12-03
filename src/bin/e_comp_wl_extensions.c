@@ -123,7 +123,7 @@ static void
 _e_comp_wl_extensions_client_focus_set(void *d EINA_UNUSED, E_Client *ec)
 {
    _constraints_activate(ec);
-   if ((ec->comp_data->shortcuts_inhibitor) && (!ec->comp_data->shortcuts_inhibitor_off))
+   if ((ec) && (ec->comp_data) && (ec->comp_data->shortcuts_inhibitor) && (!ec->comp_data->shortcuts_inhibitor_off))
      zwp_keyboard_shortcuts_inhibitor_v1_send_active(ec->comp_data->shortcuts_inhibitor);
 }
 
@@ -153,7 +153,7 @@ _e_comp_wl_session_recovery_get_uuid(struct wl_client *client EINA_UNUSED, struc
    char uuid[37];
 
    ec = wl_resource_get_user_data(surface);
-   if (e_object_is_del(E_OBJECT(ec))) return;
+   if ((!ec) || e_object_is_del(E_OBJECT(ec))) return;
    if (ec->internal || ec->uuid) return;
    uuid_generate(u);
    uuid_unparse_lower(u, uuid);
@@ -165,6 +165,7 @@ _e_comp_wl_session_recovery_get_uuid(struct wl_client *client EINA_UNUSED, struc
      }
    eina_stringshare_replace(&ec->uuid, uuid);
    ec->sr_remember = e_remember_new();
+   if (!ec->sr_remember) return;
    e_remember_use(ec->sr_remember);
    ec->sr_remember->apply = E_REMEMBER_APPLY_POS | E_REMEMBER_APPLY_SIZE | E_REMEMBER_APPLY_DESKTOP |
                          E_REMEMBER_APPLY_LAYER | E_REMEMBER_APPLY_ZONE | E_REMEMBER_APPLY_UUID;
@@ -178,7 +179,7 @@ _e_comp_wl_session_recovery_set_uuid(struct wl_client *client EINA_UNUSED, struc
    E_Remember *rem;
 
    ec = wl_resource_get_user_data(surface);
-   if (e_object_is_del(E_OBJECT(ec))) return;
+   if ((!ec) || e_object_is_del(E_OBJECT(ec))) return;
    if (ec->internal || ec->uuid) return; //FIXME: error
    eina_stringshare_replace(&ec->uuid, uuid);
    rem = e_remember_sr_find(ec);
@@ -200,6 +201,7 @@ _e_comp_wl_session_recovery_destroy_uuid(struct wl_client *client EINA_UNUSED, s
    E_Client *ec;
 
    ec = wl_resource_get_user_data(surface);
+   if ((!ec) || e_object_is_del(E_OBJECT(ec))) return;
    if (!eina_streq(ec->uuid, uuid)) return; //FIXME: error
    eina_stringshare_replace(&ec->uuid, NULL);
    if (ec->sr_remember)
@@ -241,7 +243,7 @@ _exported_v1_del(Exported *ex)
         _e_comp_wl_zxdg_imported_destroyed_send(im);
         _imported_v1_del(im);
      }
-   evas_object_event_callback_del(ex->ec->frame, EVAS_CALLBACK_DEL, _exported_del);
+   evas_object_event_callback_del_full(ex->ec->frame, EVAS_CALLBACK_DEL, _exported_del, ex);
    wl_resource_set_user_data(ex->res, NULL);
    eina_hash_del_by_key(e_comp_wl->extensions->zxdg_exporter_v1.surfaces, ex->handle);
    free(ex);
@@ -286,7 +288,7 @@ _e_comp_wl_zxdg_export(struct wl_client *client, struct wl_resource *resource, u
    E_Client *ec = wl_resource_get_user_data(surface);
    Exported *ex;
 
-   if ((!ec) || (!ec->comp_data->is_xdg_surface) || ec->comp_data->cursor)
+   if ((!ec) || (!ec->comp_data) || (!ec->comp_data->is_xdg_surface) || ec->comp_data->cursor)
      {
         wl_resource_post_error(resource, WL_DISPLAY_ERROR_INVALID_OBJECT, "invalid role for exported surface");
         return;
@@ -299,15 +301,32 @@ _e_comp_wl_zxdg_export(struct wl_client *client, struct wl_resource *resource, u
      }
 
    ex = E_NEW(Exported, 1);
+   if (!ex)
+     {
+        wl_client_post_no_memory(client);
+        return;
+     }
    ex->ec = ec;
    if (v2)
      {
         ex->res = wl_resource_create(client, &zxdg_exported_v2_interface, wl_resource_get_version(resource), id);
+        if (!ex->res)
+          {
+             free(ex);
+             wl_client_post_no_memory(client);
+             return;
+          }
         wl_resource_set_implementation(ex->res, &_e_zxdg_exported_v2_interface, ex, _e_zxdg_exported_v1_del);
      }
    else
      {
         ex->res = wl_resource_create(client, &zxdg_exported_v1_interface, wl_resource_get_version(resource), id);
+        if (!ex->res)
+          {
+             free(ex);
+             wl_client_post_no_memory(client);
+             return;
+          }
         wl_resource_set_implementation(ex->res, &_e_zxdg_exported_v1_interface, ex, _e_zxdg_exported_v1_del);
      }
    evas_object_event_callback_add(ec->frame, EVAS_CALLBACK_DEL, _exported_del, ex);
@@ -355,7 +374,7 @@ _imported_v1_del(Imported *im)
    im->ex->imported = eina_list_remove(im->ex->imported, im);
    if (im->ec)
      {
-        evas_object_event_callback_del(im->ec->frame, EVAS_CALLBACK_DEL, _imported_del);
+        evas_object_event_callback_del_full(im->ec->frame, EVAS_CALLBACK_DEL, _imported_del, im);
         e_client_parent_set(im->ec, NULL);
      }
    if (im->res) wl_resource_set_user_data(im->res, NULL);
@@ -396,7 +415,7 @@ _e_comp_wl_zxdg_imported_v1_set_parent_of(struct wl_client *client EINA_UNUSED, 
 
    if (surface_resource) ec = wl_resource_get_user_data(surface_resource);
 
-   if (ec && ((ec->netwm.type != E_WINDOW_TYPE_NORMAL) || (!ec->comp_data->is_xdg_surface)))
+   if (ec && ((ec->netwm.type != E_WINDOW_TYPE_NORMAL) || (!ec->comp_data) || (!ec->comp_data->is_xdg_surface)))
      {
         wl_resource_post_error(im->res, WL_DISPLAY_ERROR_INVALID_OBJECT,
           "xdg_imported.set_parent_of called with invalid surface");
@@ -404,7 +423,7 @@ _e_comp_wl_zxdg_imported_v1_set_parent_of(struct wl_client *client EINA_UNUSED, 
      }
 
    if (im->ec)
-     evas_object_event_callback_del(im->ec->frame, EVAS_CALLBACK_DEL, _imported_del);
+     evas_object_event_callback_del_full(im->ec->frame, EVAS_CALLBACK_DEL, _imported_del, im);
 
    im->ec = ec;
 
@@ -436,15 +455,32 @@ _e_comp_wl_zxdg_import(struct wl_client *client, struct wl_resource *resource, u
    Exported *ex;
 
    im = E_NEW(Imported, 1);
+   if (!im)
+     {
+        wl_client_post_no_memory(client);
+        return;
+     }
    im->v2 = v2;
    if (v2)
      {
         im->res = wl_resource_create(client, &zxdg_imported_v2_interface, wl_resource_get_version(resource), id);
+        if (!im->res)
+          {
+             free(im);
+             wl_client_post_no_memory(client);
+             return;
+          }
         wl_resource_set_implementation(im->res, &_e_zxdg_imported_v2_interface, NULL, _e_zxdg_imported_v1_del);
      }
    else
      {
         im->res = wl_resource_create(client, &zxdg_imported_v1_interface, wl_resource_get_version(resource), id);
+        if (!im->res)
+          {
+             free(im);
+             wl_client_post_no_memory(client);
+             return;
+          }
         wl_resource_set_implementation(im->res, &_e_zxdg_imported_v1_interface, NULL, _e_zxdg_imported_v1_del);
      }
 
@@ -506,6 +542,11 @@ _e_comp_wl_zwp_relative_pointer_manager_v1_get_relative_pointer(struct wl_client
    struct wl_resource *res;
 
    res = wl_resource_create(client, &zwp_relative_pointer_v1_interface, wl_resource_get_version(resource), id);
+   if (!res)
+     {
+        wl_client_post_no_memory(client);
+        return;
+     }
    wl_resource_set_implementation(res, &_e_zwp_relative_pointer_v1_interface, pointer, _relative_pointer_destroy);
    e_comp_wl->extensions->zwp_relative_pointer_manager_v1.resources =
      eina_list_append(e_comp_wl->extensions->zwp_relative_pointer_manager_v1.resources, res);
@@ -525,16 +566,17 @@ _constraint_destroy(struct wl_resource *resource)
    Eina_Hash *constraints;
    Constraint *c = wl_resource_get_user_data(resource);
 
+   if (!c) return;
    constraints = eina_hash_find(e_comp_wl->extensions->zwp_pointer_constraints_v1.constraints, &c->seat);
    if (constraints)
      eina_hash_del_by_key(constraints, &c->surface);
    if (c->active)
      {
         active_constraints = eina_list_remove(active_constraints, c);
-        if (c->lock && c->pointer_xy)
+        if (c->lock && c->pointer_xy && c->ec)
           ecore_evas_pointer_warp(e_comp->ee, c->ec->client.x + c->pointer_xy->x, c->ec->client.y + c->pointer_xy->y);
      }
-   if (c->ec)
+   if (c->ec && c->ec->comp_data)
      {
         if (c->ec->comp_data->constraints)
           c->ec->comp_data->constraints = eina_list_remove(c->ec->comp_data->constraints, c);
@@ -550,6 +592,7 @@ _constraint_destroy(struct wl_resource *resource)
 static void
 _constraint_set_pending(Constraint *c)
 {
+   if ((!c) || (!c->ec) || (!c->ec->comp_data)) return;
    if (c->ec->comp_data->constraints)
      c->ec->comp_data->constraints = eina_list_remove(c->ec->comp_data->constraints, c);
    c->ec->comp_data->constraints = eina_list_append(c->ec->comp_data->constraints, c);
@@ -662,13 +705,24 @@ do_constraint(const struct wl_interface *interface, const void *impl, struct wl_
         eina_hash_add(e_comp_wl->extensions->zwp_pointer_constraints_v1.constraints, &seat, constraints);
      }
    c = E_NEW(Constraint, 1);
+   if (!c)
+     {
+        wl_client_post_no_memory(client);
+        return NULL;
+     }
    c->seat = seat;
    c->surface = surface;
    c->persistent = lifetime == ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT;
    c->ec = wl_resource_get_user_data(surface);
    c->res = res = wl_resource_create(client, interface, wl_resource_get_version(resource), id);
-   wl_resource_set_implementation(res, impl, pointer, _constraint_destroy);
-   wl_resource_set_user_data(res, c);
+   if (!res)
+     {
+        free(c);
+        wl_client_post_no_memory(client);
+        return NULL;
+     }
+   eina_hash_add(constraints, &surface, c);
+   wl_resource_set_implementation(res, impl, c, _constraint_destroy);
    _constraint_set_region(res, region);
    return c;
 }
@@ -938,12 +992,13 @@ _e_comp_wl_action_route_bind_action_del(struct wl_resource *resource)
 {
    Action_Route_Bind *ar = wl_resource_get_user_data(resource);
 
+   if (!ar) return;
    if (strstr(ar->action->name, "menu"))
      {
         E_Menu *m = e_menu_active_get();
-        if (!m) return;
-        evas_object_event_callback_del_full(m->comp_object, EVAS_CALLBACK_HIDE,
-          _e_comp_wl_action_route_bind_menu_end, ar);
+        if (m)
+          evas_object_event_callback_del_full(m->comp_object, EVAS_CALLBACK_HIDE,
+            _e_comp_wl_action_route_bind_menu_end, ar);
      }
 
    e_object_unref(E_OBJECT(ar->action));
@@ -1025,6 +1080,12 @@ _e_comp_wl_action_route_bind_action(struct wl_client *client, struct wl_resource
         return;
      }
    ar = E_NEW(Action_Route_Bind, 1);
+   if (!ar)
+     {
+        wl_resource_destroy(rt);
+        wl_client_post_no_memory(client);
+        return;
+     }
    ar->res = rt;
    ar->action = act;
    e_object_ref(E_OBJECT(act));
@@ -1037,8 +1098,11 @@ E_API void
 e_comp_wl_extension_action_route_pid_allowed_set(uint32_t pid, Eina_Bool allow)
 {
    if (allow)
-     eina_hash_add(allowed_pids, &pid, (void*)1);
-   else
+     {
+        if (!allowed_pids) allowed_pids = eina_hash_int32_new(NULL);
+        eina_hash_add(allowed_pids, &pid, (void*)1);
+     }
+   else if (allowed_pids)
      eina_hash_del_by_key(allowed_pids, &pid);
 }
 
@@ -1265,6 +1329,11 @@ _e_xdg_activation_token_cb_commit(struct wl_client *client, struct wl_resource *
    if (!_e_xdg_activation_token_unused_check(resource)) return;
 
    t = E_NEW(Activation_Token, 1);
+   if (!t)
+     {
+        wl_client_post_no_memory(client);
+        return;
+     }
    uuid_generate(u);
    uuid_unparse_lower(u, t->token);
    t->expires = ecore_loop_time_get() + _e_xdg_activation_token_lifetime();
@@ -1350,7 +1419,7 @@ _e_xdg_activation_client_activate(E_Client *ec, Eina_Bool may_focus)
    if (policy == E_ACTIVEHINT_POLICY_IGNORE) return;
    if ((!may_focus) || (policy == E_ACTIVEHINT_POLICY_ANIMATE) ||
        e_client_action_get() || e_comp->nocomp ||
-       ((policy == E_ACTIVEHINT_POLICY_ACTIVATE_EXCLUDE) && (!ec->desk->visible)))
+       ((policy == E_ACTIVEHINT_POLICY_ACTIVATE_EXCLUDE) && ec->desk && (!ec->desk->visible)))
      e_client_urgent_set(ec, 1);
    else if (ec->focused)
      evas_object_raise(ec->frame);
@@ -1371,7 +1440,7 @@ _e_xdg_activation_v1_cb_activate(struct wl_client *client EINA_UNUSED, struct wl
    free(t);
 
    ec = wl_resource_get_user_data(surface);
-   if ((!ec) || e_object_is_del(E_OBJECT(ec))) return;
+   if ((!ec) || e_object_is_del(E_OBJECT(ec)) || (!ec->comp_data)) return;
    if ((!ec->comp_data->mapped) || (!ec->comp_data->shell.surface) ||
        e_client_util_is_popup(ec))
      return;
@@ -1492,7 +1561,7 @@ _e_wp_presentation_feedback_cb_resource_destroy(struct wl_resource *resource)
    E_Client *ec = wl_resource_get_user_data(resource);
    E_Comp_Wl_Client_Data *cd;
 
-   if (e_object_is_del(E_OBJECT(ec))) return;
+   if ((!ec) || e_object_is_del(E_OBJECT(ec)) || (!ec->comp_data)) return;
    cd = ec->comp_data;
    cd->presentation_feedbacks = eina_list_remove(cd->presentation_feedbacks, resource);
    cd->pending.presentation_feedbacks =
@@ -1584,6 +1653,13 @@ _e_wp_presentation_cb_feedback(struct wl_client *client, struct wl_resource *res
         wl_resource_post_no_memory(resource);
         return;
      }
+   if ((!ec) || e_object_is_del(E_OBJECT(ec)) || (!ec->comp_data))
+     {
+        wl_resource_set_implementation(res, NULL, NULL, NULL);
+        wp_presentation_feedback_send_discarded(res);
+        wl_resource_destroy(res);
+        return;
+     }
    wl_resource_set_implementation(res, NULL, ec,
                                   _e_wp_presentation_feedback_cb_resource_destroy);
    ec->comp_data->pending.presentation_feedbacks =
@@ -1605,7 +1681,7 @@ e_comp_wl_shortcuts_inhibited(E_Binding_Context ctxt, Ecore_Event_Key *ev)
 {
    E_Client *ec = e_client_focused_get();
 
-   if ((!ec) || (e_object_is_del(E_OBJECT(ec)))) return EINA_FALSE;
+   if ((!ec) || (e_object_is_del(E_OBJECT(ec))) || (!ec->comp_data)) return EINA_FALSE;
    if ((!ec->comp_data->shortcuts_inhibitor) || (ec->comp_data->shortcuts_inhibitor_off))
      return EINA_FALSE;
    return e_bindings_key_event_find(ctxt, ev, NULL) != shortcuts_inhibit_toggle_action;
@@ -1617,7 +1693,7 @@ _e_comp_wl_shortcuts_inhibit_toggle_go(E_Object *obj EINA_UNUSED, const char *pa
    E_Client *ec = e_client_focused_get();
    struct wl_resource *res;
 
-   if ((!ec) || (e_object_is_del(E_OBJECT(ec)))) return;
+   if ((!ec) || (e_object_is_del(E_OBJECT(ec))) || (!ec->comp_data)) return;
    res = ec->comp_data->shortcuts_inhibitor;
    if (!res) return;
    ec->comp_data->shortcuts_inhibitor_off = !ec->comp_data->shortcuts_inhibitor_off;
@@ -1643,7 +1719,7 @@ _e_zwp_keyboard_shortcuts_inhibitor_v1_cb_resource_destroy(struct wl_resource *r
 {
    E_Client *ec = wl_resource_get_user_data(resource);
 
-   if (!ec) return;
+   if ((!ec) || (!ec->comp_data)) return;
    ec->comp_data->shortcuts_inhibitor = NULL;
    ec->comp_data->shortcuts_inhibitor_off = EINA_FALSE;
 }
@@ -1661,7 +1737,7 @@ _e_zwp_keyboard_shortcuts_inhibit_manager_v1_cb_inhibit_shortcuts(struct wl_clie
    E_Client *ec = wl_resource_get_user_data(surface);
    struct wl_resource *res;
 
-   if ((ec) && (ec->comp_data->shortcuts_inhibitor))
+   if ((ec) && (ec->comp_data) && (ec->comp_data->shortcuts_inhibitor))
      {
         wl_resource_post_error(resource,
                                ZWP_KEYBOARD_SHORTCUTS_INHIBIT_MANAGER_V1_ERROR_ALREADY_INHIBITED,
@@ -1679,7 +1755,7 @@ _e_zwp_keyboard_shortcuts_inhibit_manager_v1_cb_inhibit_shortcuts(struct wl_clie
    wl_resource_set_implementation(res, &_e_zwp_keyboard_shortcuts_inhibitor_v1_interface, ec,
                                   _e_zwp_keyboard_shortcuts_inhibitor_v1_cb_resource_destroy);
    /* Inert when the surface's window is already gone. */
-   if (!ec) return;
+   if ((!ec) || (!ec->comp_data)) return;
    ec->comp_data->shortcuts_inhibitor = res;
    if (ec == e_client_focused_get())
      zwp_keyboard_shortcuts_inhibitor_v1_send_active(res);
@@ -1705,7 +1781,7 @@ _e_wp_viewport_cb_resource_destroy(struct wl_resource *resource)
 {
    E_Client *ec = wl_resource_get_user_data(resource);
 
-   if (!ec) return;
+   if ((!ec) || (!ec->comp_data)) return;
    ec->comp_data->viewport_resource = NULL;
    memset(&ec->comp_data->pending.viewport, 0, sizeof(E_Comp_Wl_Viewport));
 }
@@ -1716,7 +1792,7 @@ _e_wp_viewport_cb_set_source(struct wl_client *client EINA_UNUSED, struct wl_res
    E_Client *ec = wl_resource_get_user_data(resource);
    E_Comp_Wl_Viewport *vp;
 
-   if (!ec)
+   if ((!ec) || (!ec->comp_data))
      {
         wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
                                "the surface is gone");
@@ -1744,7 +1820,7 @@ _e_wp_viewport_cb_set_destination(struct wl_client *client EINA_UNUSED, struct w
    E_Client *ec = wl_resource_get_user_data(resource);
    E_Comp_Wl_Viewport *vp;
 
-   if (!ec)
+   if ((!ec) || (!ec->comp_data))
      {
         wl_resource_post_error(resource, WP_VIEWPORT_ERROR_NO_SURFACE,
                                "the surface is gone");
@@ -1784,7 +1860,7 @@ _e_wp_viewporter_cb_get_viewport(struct wl_client *client, struct wl_resource *r
    E_Client *ec = wl_resource_get_user_data(surface);
    struct wl_resource *res;
 
-   if ((ec) && (ec->comp_data->viewport_resource))
+   if ((ec) && (ec->comp_data) && (ec->comp_data->viewport_resource))
      {
         wl_resource_post_error(resource, WP_VIEWPORTER_ERROR_VIEWPORT_EXISTS,
                                "the surface already has a viewport");
@@ -1799,7 +1875,7 @@ _e_wp_viewporter_cb_get_viewport(struct wl_client *client, struct wl_resource *r
      }
    wl_resource_set_implementation(res, &_e_wp_viewport_interface, ec,
                                   _e_wp_viewport_cb_resource_destroy);
-   if (ec) ec->comp_data->viewport_resource = res;
+   if ((ec) && (ec->comp_data)) ec->comp_data->viewport_resource = res;
 }
 
 static const struct wp_viewporter_interface _e_wp_viewporter_interface =
@@ -1815,7 +1891,7 @@ static const struct wp_viewporter_interface _e_wp_viewporter_interface =
 static void
 _e_fractional_scale_send(E_Client *ec)
 {
-   if (!ec->comp_data->fractional_scale_resource) return;
+   if ((!ec) || (!ec->comp_data) || (!ec->comp_data->fractional_scale_resource)) return;
    ec->comp_data->fractional_scale = e_comp_wl_client_scale_get(ec) * 120;
    wp_fractional_scale_v1_send_preferred_scale(ec->comp_data->fractional_scale_resource,
                                                ec->comp_data->fractional_scale);
@@ -1825,6 +1901,7 @@ _e_fractional_scale_send(E_Client *ec)
 EINTERN void
 e_comp_wl_extension_fractional_scale_update(E_Client *ec)
 {
+   if ((!ec) || (!ec->comp_data)) return;
    if (e_comp_wl_client_scale_get(ec) * 120 == ec->comp_data->fractional_scale) return;
    _e_fractional_scale_send(ec);
 }
@@ -1840,7 +1917,7 @@ _e_wp_fractional_scale_cb_resource_destroy(struct wl_resource *resource)
 {
    E_Client *ec = wl_resource_get_user_data(resource);
 
-   if (ec) ec->comp_data->fractional_scale_resource = NULL;
+   if ((ec) && (ec->comp_data)) ec->comp_data->fractional_scale_resource = NULL;
 }
 
 static const struct wp_fractional_scale_v1_interface _e_wp_fractional_scale_v1_interface =
@@ -1860,7 +1937,7 @@ _e_wp_fractional_scale_manager_v1_cb_get_fractional_scale(struct wl_client *clie
    E_Client *ec = wl_resource_get_user_data(surface);
    struct wl_resource *res;
 
-   if ((ec) && (ec->comp_data->fractional_scale_resource))
+   if ((ec) && (ec->comp_data) && (ec->comp_data->fractional_scale_resource))
      {
         wl_resource_post_error(resource,
                                WP_FRACTIONAL_SCALE_MANAGER_V1_ERROR_FRACTIONAL_SCALE_EXISTS,
@@ -1876,7 +1953,7 @@ _e_wp_fractional_scale_manager_v1_cb_get_fractional_scale(struct wl_client *clie
      }
    wl_resource_set_implementation(res, &_e_wp_fractional_scale_v1_interface, ec,
                                   _e_wp_fractional_scale_cb_resource_destroy);
-   if (!ec) return;
+   if ((!ec) || (!ec->comp_data)) return;
    ec->comp_data->fractional_scale_resource = res;
    _e_fractional_scale_send(ec);
 }
@@ -2082,8 +2159,8 @@ GLOBAL_BIND_CB(wp_presentation, wp_presentation_interface,
 )
 GLOBAL_BIND_CB(action_route, action_route_interface,
      e_binding_key_list_cb = _action_route_key_list_cb;
-     key_bindings = eina_hash_string_superfast_new(NULL);
-     allowed_pids = eina_hash_int32_new(NULL);
+     if (!key_bindings) key_bindings = eina_hash_string_superfast_new(NULL);
+     if (!allowed_pids) allowed_pids = eina_hash_int32_new(NULL);
      wl_resource_set_user_data(res, allowed_pids);
 )
 
