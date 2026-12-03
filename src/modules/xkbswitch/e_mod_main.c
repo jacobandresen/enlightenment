@@ -96,11 +96,11 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    e_configure_registry_item_del("keyboard_and_mouse/xkbswitch");
    e_configure_registry_category_del("keyboard_and_mouse");
 
-   if (_xkb.evh) ecore_event_handler_del(_xkb.evh);
+   E_FREE_FUNC(_xkb.evh, ecore_event_handler_del);
    if (_xkb.cfd) e_object_del(E_OBJECT(_xkb.cfd));
    _xkb.cfd = NULL;
    _xkb.module = NULL;
-   ecore_event_handler_del(xkb_change_handle);
+   E_FREE_FUNC(xkb_change_handle, ecore_event_handler_del);
    e_gadcon_provider_unregister(&_gc_class);
 
    return 1;
@@ -140,7 +140,10 @@ _xkb_update_icon(int cur_group)
         EINA_LIST_FOREACH(instances, l, inst)
           {
              if (!e_config_xkb_layout_eq(e_config->xkb.current_layout, inst->layout))
-               inst->layout = e_config_xkb_layout_dup(e_config->xkb.current_layout);
+               {
+                  e_config_xkb_layout_free(inst->layout);
+                  inst->layout = e_config_xkb_layout_dup(e_config->xkb.current_layout);
+               }
              E_FREE_FUNC(inst->o_xkbflag, evas_object_del);
              e_theme_edje_object_set(inst->o_xkbswitch,
                                      "base/theme/modules/xkbswitch",
@@ -154,7 +157,10 @@ _xkb_update_icon(int cur_group)
         EINA_LIST_FOREACH(instances, l, inst)
           {
              if (!e_config_xkb_layout_eq(e_config->xkb.current_layout, inst->layout))
-               inst->layout = e_config_xkb_layout_dup(e_config->xkb.current_layout);
+               {
+                  e_config_xkb_layout_free(inst->layout);
+                  inst->layout = e_config_xkb_layout_dup(e_config->xkb.current_layout);
+               }
              if (!inst->o_xkbflag)
                inst->o_xkbflag = e_icon_add(inst->gcc->gadcon->evas);
              e_theme_edje_object_set(inst->o_xkbswitch,
@@ -222,6 +228,7 @@ _gc_shutdown(E_Gadcon_Client *gcc)
    if (!(inst = gcc->data)) return;
    instances = eina_list_remove(instances, inst);
 
+   E_FREE_FUNC(inst->lmenu_timer, ecore_timer_del);
    if (inst->lmenu)
      {
         e_menu_post_deactivate_callback_set(inst->lmenu, NULL, NULL);
@@ -467,15 +474,14 @@ _e_xkb_cb_mouse_down(void *data, Evas *evas EINA_UNUSED, Evas_Object *obj EINA_U
      {
         if (!inst->lmenu_timer)
           {
-             inst->lmenu_timestamp = ev->timestamp;
-#ifdef HAVE_WAYLAND_ONLY
-             inst->lmenu_timer = ecore_timer_add(0.25,
-                                                 _e_xkb_cb_lmenu, inst);
-#else
-             inst->lmenu_timer = ecore_timer_add(ecore_x_double_click_time_get(),
-                                                 _e_xkb_cb_lmenu, inst);
-#endif
+             double delay = 0.25;
 
+             inst->lmenu_timestamp = ev->timestamp;
+#ifndef HAVE_WAYLAND_ONLY
+             if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+               delay = ecore_x_double_click_time_get();
+#endif
+             inst->lmenu_timer = ecore_timer_add(delay, _e_xkb_cb_lmenu, inst);
           }
      }
 }
