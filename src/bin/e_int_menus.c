@@ -71,9 +71,10 @@ static void         _e_int_menus_inhibit_cb(void *data, E_Menu *m, E_Menu_Item *
 static Eina_Hash *_e_int_menus_augmentation = NULL;
 static Eina_List *_e_int_menus_augmentation_disabled = NULL;
 static Eina_Hash *_e_int_menus_app_menus = NULL;
-static Eina_Hash *_e_int_menus_app_menus_waiting = NULL;
 static Efreet_Menu *_e_int_menus_app_menu_default = NULL;
 static Ecore_Timer *_e_int_menus_app_cleaner = NULL;
+static Ecore_File_Monitor *_e_int_menus_fav_monitor = NULL;
+static Ecore_File_Monitor *_e_int_menus_xdg_monitor = NULL;
 static Eina_List *handlers = NULL;
 
 static Eina_List *
@@ -597,6 +598,7 @@ e_int_menus_cache_clear(void)
 {
    if (_e_int_menus_app_menus)
      eina_hash_free_buckets(_e_int_menus_app_menus);
+   E_FREE_FUNC(_e_int_menus_app_menu_default, efreet_menu_free);
 }
 
 E_API void
@@ -615,16 +617,38 @@ e_int_menus_menu_augmentation_point_disabled_set(const char *menu, Eina_Bool dis
      }
 }
 
+static void
+_e_int_menus_file_monitor_cb(void *data EINA_UNUSED, Ecore_File_Monitor *em EINA_UNUSED, Ecore_File_Event event EINA_UNUSED, const char *path)
+{
+   const char *file;
+
+   if (!path) return;
+   file = ecore_file_file_get(path);
+   if ((!file) || (file[0] == '.') || (!e_util_glob_match(file, "*.menu")))
+     return;
+   e_order_menu_update();
+   e_int_menus_cache_clear();
+}
+
 EINTERN void
 e_int_menus_init(void)
 {
+   char buf[PATH_MAX];
+
    if (!e_config->menu_apps_show)
      {
-        char buf[PATH_MAX];
-
         e_user_dir_concat_static(buf, "applications/menu/favorite.menu");
         _e_int_menus_apps_thread_new(NULL, eina_stringshare_add(buf));
      }
+   e_user_dir_concat_static(buf, "applications/menu");
+   if (ecore_file_is_dir(buf))
+     _e_int_menus_fav_monitor =
+       ecore_file_monitor_add(buf, _e_int_menus_file_monitor_cb, NULL);
+   snprintf(buf, sizeof(buf), "%s/menus", efreet_config_home_get());
+   ecore_file_mkpath(buf);
+   if (ecore_file_is_dir(buf))
+     _e_int_menus_xdg_monitor =
+       ecore_file_monitor_add(buf, _e_int_menus_file_monitor_cb, NULL);
    E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_UPDATE, _e_int_menus_efreet_desktop_cache_update, NULL);
    E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_BUILD, _e_int_menus_efreet_desktop_cache_update, NULL);
 }
@@ -632,12 +656,11 @@ e_int_menus_init(void)
 EINTERN void
 e_int_menus_shutdown(void)
 {
-   if (_e_int_menus_app_cleaner) ecore_timer_del(_e_int_menus_app_cleaner);
-   _e_int_menus_app_cleaner = NULL;
-   eina_hash_free(_e_int_menus_app_menus_waiting);
-   _e_int_menus_app_menus_waiting = NULL;
-   efreet_menu_free(_e_int_menus_app_menu_default);
-   _e_int_menus_app_menu_default = NULL;
+   E_FREE_FUNC(_e_int_menus_fav_monitor, ecore_file_monitor_del);
+   E_FREE_FUNC(_e_int_menus_xdg_monitor, ecore_file_monitor_del);
+   E_FREE_FUNC(_e_int_menus_app_cleaner, ecore_timer_del);
+   E_FREE_FUNC(_e_int_menus_app_menus, eina_hash_free);
+   E_FREE_FUNC(_e_int_menus_app_menu_default, efreet_menu_free);
    E_FREE_LIST(handlers, ecore_event_handler_del);
 }
 
@@ -947,7 +970,7 @@ _e_int_menus_apps_scan(E_Menu *m, Efreet_Menu *menu)
    E_Menu_Item *mi;
    Eina_List *l;
 
-   if (menu->entries)
+   if ((menu) && (menu->entries))
      {
         Efreet_Menu *entry;
 
@@ -1005,24 +1028,15 @@ _e_int_menus_apps_scan(E_Menu *m, Efreet_Menu *menu)
 static Eina_Bool
 _e_int_menus_app_cleaner_cb(void *d EINA_UNUSED)
 {
-   eina_hash_free_buckets(_e_int_menus_app_menus);
+   if (_e_int_menus_app_menus)
+     eina_hash_free_buckets(_e_int_menus_app_menus);
    return EINA_TRUE;
-}
-
-static void
-_e_int_menus_apps_menu_del(void *data)
-{
-   const char *dir;
-
-   dir = e_object_data_get(data);
-   eina_hash_del_by_key(_e_int_menus_app_menus_waiting, dir);
 }
 
 static Efreet_Menu *
 _e_int_menus_apps_thread_new(E_Menu *m, const char *dir)
 {
    Efreet_Menu *menu = NULL;
-   E_Menu *mn = NULL;
    char buf[PATH_MAX];
 
    if (dir)
@@ -1040,41 +1054,25 @@ _e_int_menus_apps_thread_new(E_Menu *m, const char *dir)
      }
 
    if (menu) return menu;
-   if (dir)
-     {
-        if (_e_int_menus_app_menus_waiting)
-          mn = eina_hash_find(_e_int_menus_app_menus_waiting, dir);
-        else
-          _e_int_menus_app_menus_waiting = eina_hash_string_superfast_new(NULL);
-     }
-   else return NULL;
-
-   if (mn) return NULL;
-   if (dir && m)
-     eina_hash_add(_e_int_menus_app_menus_waiting, dir, m);
+   if (!dir) return NULL;
 
    menu = efreet_menu_parse(dir);
 
-   eina_hash_add(_e_int_menus_app_menus, dir, menu);
-   mn = eina_hash_set(_e_int_menus_app_menus_waiting, dir, NULL);
-   if (!mn) goto on_end;
-   e_object_del_attach_func_set(E_OBJECT(mn), NULL);
-
+   if (menu) eina_hash_add(_e_int_menus_app_menus, dir, menu);
    if (_e_int_menus_app_cleaner)
      ecore_timer_loop_reset(_e_int_menus_app_cleaner);
    else
      _e_int_menus_app_cleaner = ecore_timer_loop_add(300, _e_int_menus_app_cleaner_cb, NULL);
    eina_stringshare_del(dir);
-   if (m)
-     {
-        _e_int_menus_apps_scan(m, menu);
-        e_menu_pre_activate_callback_set(m, NULL, NULL);
-        e_object_data_set(E_OBJECT(m), menu);
-        e_object_free_attach_func_set(E_OBJECT(m),
-                                      _e_int_menus_apps_free_hook2);
-     }
+   if (!m) return NULL;
 
-   if (!e_config->menu_apps_show) goto on_end;
+   _e_int_menus_apps_scan(m, menu);
+   e_menu_pre_activate_callback_set(m, NULL, NULL);
+   e_object_data_set(E_OBJECT(m), menu);
+   e_object_free_attach_func_set(E_OBJECT(m),
+                                 _e_int_menus_apps_free_hook2);
+
+   if (!e_config->menu_apps_show) return NULL;
 
    e_user_dir_concat_static(buf, "applications/menu/favorite.menu");
    dir = eina_stringshare_add(buf);
@@ -1084,8 +1082,6 @@ _e_int_menus_apps_thread_new(E_Menu *m, const char *dir)
    else
      _e_int_menus_apps_thread_new(NULL, dir);
 
- on_end:
-   if (m) e_object_del_attach_func_set(E_OBJECT(m), _e_int_menus_apps_menu_del);
    return NULL;
 }
 

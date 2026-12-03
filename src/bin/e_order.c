@@ -12,15 +12,11 @@ static Eina_List *orders = NULL;
 static Eina_List *handlers = NULL;
 
 /* externally accessible functions */
-EINTERN int
-e_order_init(void)
+E_API void
+e_order_menu_update(void)
 {
    char *menu_file = NULL;
 
-   E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_UPDATE,
-                         _e_order_cb_efreet_cache_update, NULL);
-   E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_BUILD,
-                         _e_order_cb_efreet_cache_update, NULL);
    if ((e_config->default_system_menu) && (e_config->default_system_menu[0]))
      menu_file = strdup(e_config->default_system_menu);
    if (!menu_file)
@@ -53,6 +49,16 @@ e_order_init(void)
      }
    efreet_menu_file_set(menu_file);
    free(menu_file);
+}
+
+EINTERN int
+e_order_init(void)
+{
+   E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_UPDATE,
+                         _e_order_cb_efreet_cache_update, NULL);
+   E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_BUILD,
+                         _e_order_cb_efreet_cache_update, NULL);
+   e_order_menu_update();
    return 1;
 }
 

@@ -25,6 +25,7 @@ struct _E_Order
 
 EINTERN int e_order_init(void);
 EINTERN int e_order_shutdown(void);
+E_API void  e_order_menu_update(void);
 
 E_API E_Order *e_order_new(const char *path);
 E_API void     e_order_update_callback_set(E_Order *eo, void (*cb)(void *data, E_Order *eo), void *data);
