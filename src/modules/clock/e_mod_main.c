@@ -76,11 +76,8 @@ _clear_timestrs(Instance *inst)
 static void
 _todaystr_eval(Instance *inst, char *buf, int bufsz)
 {
-   if (!inst->cfg->show_date)
-     {
-        buf[0] = 0;
-     }
-   else
+   buf[0] = 0;
+   if (inst->cfg->show_date)
      {
         struct timeval timev;
         struct tm *tm;
@@ -101,8 +98,6 @@ _todaystr_eval(Instance *inst, char *buf, int bufsz)
              else if (inst->cfg->show_date == 4)
                strftime(buf, bufsz, "%F", (const struct tm *)tm);
           }
-        else
-          buf[0] = 0;
      }
 }
 
@@ -142,11 +137,13 @@ _time_eval(Instance *inst)
              tmm.tm_isdst = 0; // ignored by mktime
              tt = mktime(&tmm);
              tm = localtime(&tt);
+             if (!tm) continue;
              memcpy(&tm2, tm, sizeof(struct tm));
 
              tt = mktime(&tmm);
              tt += (day * 60 * 60 * 24);
              tm = localtime(&tt);
+             if (!tm) continue;
              memcpy(&tmm, tm, sizeof(struct tm));
              if (!started)
                {
@@ -207,11 +204,14 @@ _time_eval(Instance *inst)
         tmm.tm_isdst = 0; // ignored by mktime
         tt = mktime(&tmm);
         tm = localtime(&tt);
-        memcpy(&tm2, tm, sizeof(struct tm));
-        inst->year[sizeof(inst->year) - 1] = 0;
-        strftime(inst->year, sizeof(inst->year) - 1, "%Y", (const struct tm *)&tm2);
-        inst->month[sizeof(inst->month) - 1] = 0;
-        strftime(inst->month, sizeof(inst->month) - 1, "%B", (const struct tm *)&tm2); // %b for short month
+        if (tm)
+          {
+             memcpy(&tm2, tm, sizeof(struct tm));
+             inst->year[sizeof(inst->year) - 1] = 0;
+             strftime(inst->year, sizeof(inst->year) - 1, "%Y", (const struct tm *)&tm2);
+             inst->month[sizeof(inst->month) - 1] = 0;
+             strftime(inst->month, sizeof(inst->month) - 1, "%B", (const struct tm *)&tm2); // %b for short month
+          }
      }
 }
 
@@ -963,6 +963,8 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
         e_action_del("clock");
         act = NULL;
      }
+   e_gadcon_provider_unregister(&_gadcon_class);
+
    if (clock_config)
      {
         Config_Item *ci;
@@ -983,8 +985,6 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    E_CONFIG_DD_FREE(conf_item_edd);
    conf_item_edd = NULL;
    conf_edd = NULL;
-
-   e_gadcon_provider_unregister(&_gadcon_class);
 
    if (update_today)
      {
