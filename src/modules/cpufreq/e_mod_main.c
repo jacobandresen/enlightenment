@@ -248,10 +248,13 @@ _gc_shutdown(E_Gadcon_Client *gcc)
 
    inst = gcc->data;
    cpf_event_callback_del(CPF_EVENT_STATS, _cb_cpf_render, inst);
+   cpf_render_unreq(CPF_RENDER_COLORBAR_CPU_USAGE, inst->gadimg_w, inst->gadimg_h);
    cpf_render_unreq(CPF_RENDER_COLORBAR_ALL, inst->popup_w, 128);
    E_FREE_FUNC(inst->popup, e_object_del);
    cpufreq_config->instances =
      eina_list_remove(cpufreq_config->instances, inst);
+   evas_object_event_callback_del_full(inst->o_gadimg, EVAS_CALLBACK_RESIZE,
+                                       _cb_gad_resize, inst);
    evas_object_del(inst->o_gadimg);
    evas_object_del(inst->o_cpu);
    EINA_LIST_FREE(inst->strings, s) eina_stringshare_del(s);
@@ -599,6 +602,11 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
 
    cpf_shutdown();
 
+   if (cpufreq_config->handler)
+     {
+        ecore_event_handler_del(cpufreq_config->handler);
+        cpufreq_config->handler = NULL;
+     }
    if (cpufreq_config->config_dialog)
      e_object_del(E_OBJECT(cpufreq_config->config_dialog));
 

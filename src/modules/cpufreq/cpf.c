@@ -213,6 +213,7 @@ _thread_main(void *data EINA_UNUSED, Ecore_Thread *eth)
               r = cpf_stat->rend[i] = calloc(1, sizeof(Cpf_Render));
               if (!r) continue;
               *r = _renders[i];
+              r->pixels = NULL;
               if ((r->real_w <= 0) || (r->real_h <= 0)) continue;
               r->pixels = malloc(r->real_w * r->real_h * sizeof(int));
               if (!r->pixels) continue;
@@ -257,6 +258,7 @@ skip:
       t = 0.0;
       while (t < 0.1)
         {
+          if (ecore_thread_check(eth)) break;
           FD_ZERO(&rfds);
           FD_ZERO(&wfds);
           FD_ZERO(&exfds);
@@ -300,6 +302,12 @@ _thread_notify(void *data EINA_UNUSED, Ecore_Thread *eth EINA_UNUSED, void *msgd
 { // messaages from thread
   Callback *c;
   Eina_List *l, *ll;
+
+  if (!_poll_thread)
+    {
+      if (msgdata) _cpf_stats_free(msgdata);
+      return;
+    }
 
   // reduce pendingh count as it arrived at main loop
   eina_lock_take(&_cpu_stats_lock);
@@ -413,16 +421,21 @@ cpf_shutdown(void)
 { // shut down everything
   int i;
 
-  e_system_handler_add("cpufreq-pwr-get", _cb_system_pwr_get, NULL);
-  ecore_thread_cancel(_poll_thread);
-  _poll_thread = NULL;
-  eina_lock_take(&_poll_thread_lock);
-  cpf_wake();
-  eina_lock_release(&_poll_thread_lock);
+  e_system_handler_del("cpufreq-pwr-get", _cb_system_pwr_get, NULL);
+  if (_poll_thread)
+    {
+      ecore_thread_cancel(_poll_thread);
+      _poll_thread = NULL;
+      cpf_wake();
+      eina_lock_take(&_poll_thread_lock);
+      eina_lock_release(&_poll_thread_lock);
+    }
   eina_lock_free(&_poll_thread_lock);
   eina_lock_free(&_poll_lock);
   eina_lock_free(&_renders_lock);
   eina_lock_free(&_cpu_stats_lock);
+  E_FREE_LIST(_callbacks, free);
+  _callbacks_del = 0;
   evas_object_del(_renders_win);
   if (_cpu_stats) _cpf_stats_free(_cpu_stats);
   if (_cpf_pipe) ecore_pipe_del(_cpf_pipe);
@@ -579,12 +592,22 @@ cpf_render_unreq(Cpf_Render_Type type, int w, int h)
           _renders[i].refs--;
           if (_renders[i].refs <= 0)
             {
+              free(_renders[i].pixels);
               _renders_num--;
               for (j = i; j < _renders_num; j++)
                 {
                   _renders[j] = _renders[j + 1];
                 }
-              _renders = realloc(_renders, _renders_num * sizeof(Cpf_Render));
+              if (_renders_num == 0)
+                {
+                  free(_renders);
+                  _renders = NULL;
+                }
+              else
+                {
+                  Cpf_Render *r = realloc(_renders, _renders_num * sizeof(Cpf_Render));
+                  if (r) _renders = r;
+                }
             }
           break;
         }
