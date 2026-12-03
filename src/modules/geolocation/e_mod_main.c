@@ -56,12 +56,12 @@ struct _Instance
    const char *description;
 };
 
-#define GCLUE_ACCURACY_LEVEL_NONE 0;
-#define GCLUE_ACCURACY_LEVEL_COUNTRY 1;
-#define GCLUE_ACCURACY_LEVEL_CITY 4;
-#define GCLUE_ACCURACY_LEVEL_NEIGHBORHOOD 5;
-#define GCLUE_ACCURACY_LEVEL_STREET 6;
-#define GCLUE_ACCURACY_LEVEL_EXACT 8;
+#define GCLUE_ACCURACY_LEVEL_NONE 0
+#define GCLUE_ACCURACY_LEVEL_COUNTRY 1
+#define GCLUE_ACCURACY_LEVEL_CITY 4
+#define GCLUE_ACCURACY_LEVEL_NEIGHBORHOOD 5
+#define GCLUE_ACCURACY_LEVEL_STREET 6
+#define GCLUE_ACCURACY_LEVEL_EXACT 8
 
 static Eina_List *geolocation_instances = NULL;
 static E_Module *geolocation_module = NULL;
@@ -80,21 +80,21 @@ popup_update(Instance *inst)
    snprintf(buf, sizeof(buf), _("Longitude:  %f"), inst->longitude);
    e_widget_label_text_set(inst->popup_longitude, buf);
 
-   if (eina_dbl_exact(inst->altitude, -DBL_MAX))
+   if (!eina_dbl_exact(inst->altitude, -DBL_MAX))
      snprintf(buf, sizeof(buf), _("Altitude:  %f"), inst->altitude);
    else
      snprintf(buf, sizeof(buf), _("Altitude:  N/A"));
 
    e_widget_label_text_set(inst->popup_altitude, buf);
 
-   if (eina_dbl_exact(inst->speed, -1.0))
+   if (!eina_dbl_exact(inst->speed, -1.0))
      snprintf(buf, sizeof(buf), _("Speed:  %f"), inst->speed);
    else
      snprintf(buf, sizeof(buf), _("Speed: N/A"));
 
    e_widget_label_text_set(inst->popup_speed, buf);
 
-   if (eina_dbl_exact(inst->heading, -1.0))
+   if (!eina_dbl_exact(inst->heading, -1.0))
      snprintf(buf, sizeof(buf), _("Heading:  %f"), inst->heading);
    else
      snprintf(buf, sizeof(buf), _("Heading: N/A"));
@@ -108,7 +108,12 @@ popup_update(Instance *inst)
 void
 popup_del(Instance *inst)
 {
-   E_FREE_FUNC(inst->popup, e_object_del);
+   E_Gadcon_Popup *p;
+
+   if (!inst || !inst->popup) return;
+   p = inst->popup;
+   inst->popup = NULL;
+   e_object_del(E_OBJECT(p));
 }
 
 static void
@@ -146,7 +151,7 @@ popup_new(Instance *inst)
    inst->popup_longitude = e_widget_label_add(evas, buf);
    e_widget_list_object_append(list, inst->popup_longitude, 1, 1, 0.5);
 
-   if (eina_dbl_exact(inst->altitude, -DBL_MAX))
+   if (!eina_dbl_exact(inst->altitude, -DBL_MAX))
      snprintf(buf, sizeof(buf), _("Altitude:  %f"), inst->altitude);
    else
      snprintf(buf, sizeof(buf), _("Altitude:  N/A"));
@@ -154,7 +159,7 @@ popup_new(Instance *inst)
    inst->popup_altitude = e_widget_label_add(evas, buf);
    e_widget_list_object_append(list, inst->popup_altitude, 1, 1, 0.5);
 
-   if (eina_dbl_exact(inst->speed, -1.0))
+   if (!eina_dbl_exact(inst->speed, -1.0))
      snprintf(buf, sizeof(buf), _("Speed:  %f"), inst->speed);
    else
      snprintf(buf, sizeof(buf), _("Speed: N/A"));
@@ -162,7 +167,7 @@ popup_new(Instance *inst)
    inst->popup_speed = e_widget_label_add(evas, buf);
    e_widget_list_object_append(list, inst->popup_speed, 1, 1, 0.5);
 
-   if (eina_dbl_exact(inst->heading, -1.0))
+   if (!eina_dbl_exact(inst->heading, -1.0))
      snprintf(buf, sizeof(buf), _("Heading:  %f"), inst->heading);
    else
      snprintf(buf, sizeof(buf), _("Heading: N/A"));
@@ -216,9 +221,10 @@ _geolocation_cb_mouse_down(void *data, Evas *evas EINA_UNUSED, Evas_Object *obj 
           }
         else
           {
-             geo_clue2_client_start_call(inst->client, cb_client_start, inst);
+             if (inst->client)
+               geo_clue2_client_start_call(inst->client, cb_client_start, inst);
              popup_new(inst);
-	  }
+          }
      }
    if (ev->button == 3)
      {
