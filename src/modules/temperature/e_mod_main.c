@@ -48,8 +48,28 @@ static int uuid = 0;
 static Config *temperature_config = NULL;
 
 static void
+_temperature_thread_stop(Config_Face *inst)
+{
+   if (inst->tth)
+     {
+        inst->tth->inst = NULL;
+        inst->tth = NULL;
+     }
+   if (inst->th)
+     {
+        ecore_thread_cancel(inst->th);
+        inst->th = NULL;
+     }
+}
+
+static void
 _temperature_thread_free(Tempthread *tth)
 {
+   if (tth->inst && (tth->inst->tth == tth))
+     {
+        tth->inst->tth = NULL;
+        tth->inst->th = NULL;
+     }
    eina_stringshare_del(tth->sensor_name);
    if (tth->sleeper) e_powersave_sleeper_free(tth->sleeper);
    free(tth);
@@ -71,6 +91,7 @@ _temperature_apply(Config_Face *inst, int temp)
 {
    char buf[64];
 
+   if (!inst->o_temp) return;
    if (inst->temp == temp) return;
    inst->temp = temp;
    if (temp != -999)
@@ -88,9 +109,12 @@ _temperature_apply(Config_Face *inst, int temp)
         else
           snprintf(buf, sizeof(buf), "%i°C", temp);
 
-        _temperature_face_level_set(inst,
-                                    (double)(temp - inst->low) /
-                                    (double)(inst->high - inst->low));
+        if (inst->high > inst->low)
+          _temperature_face_level_set(inst,
+                                      (double)(temp - inst->low) /
+                                      (double)(inst->high - inst->low));
+        else
+          _temperature_face_level_set(inst, 0.5);
         edje_object_part_text_set(inst->o_temp, "e.text.reading", buf);
      }
    else
@@ -159,6 +183,7 @@ _gc_shutdown(E_Gadcon_Client *gcc)
 
    inst = gcc->data;
 
+   _temperature_thread_stop(inst);
    if (inst->o_temp) evas_object_del(inst->o_temp);
    inst->o_temp = NULL;
    if (inst->config_dialog) e_object_del(E_OBJECT(inst->config_dialog));
@@ -259,7 +284,7 @@ _temperature_face_shutdown(const Eina_Hash *hash EINA_UNUSED, const void *key EI
    Config_Face *inst;
 
    inst = hdata;
-   if (inst->th) ecore_thread_cancel(inst->th);
+   _temperature_thread_stop(inst);
    if (inst->sensor_name) eina_stringshare_del(inst->sensor_name);
    if (inst->id) eina_stringshare_del(inst->id);
    E_FREE(inst);
@@ -304,7 +329,7 @@ _temperature_check_notify(void *data, Ecore_Thread *th, void *msg)
    Config_Face *inst = tth->inst;
    int temp = (int)((long)msg);
 
-   if (th != inst->th) return;
+   if ((!inst) || (th != inst->th)) return;
    _temperature_apply(inst, temp);
 }
 
@@ -319,20 +344,24 @@ temperature_face_update_config(Config_Face *inst)
 {
    Tempthread *tth;
 
-   if (inst->th) ecore_thread_cancel(inst->th);
+   _temperature_thread_stop(inst);
 
    tth = calloc(1, sizeof(Tempthread));
+   if (!tth) return;
    tth->poll_interval = inst->poll_interval;
    tth->inst = inst;
    tth->sleeper = e_powersave_sleeper_new();
    if (inst->sensor_name)
      tth->sensor_name = eina_stringshare_add(inst->sensor_name);
 
+   inst->tth = tth;
    inst->th = ecore_thread_feedback_run(_temperature_check_main,
                                         _temperature_check_notify,
                                         _temperature_check_done,
                                         _temperature_check_done,
                                         tth, EINA_TRUE);
+   if (!inst->th)
+     _temperature_thread_free(tth);
 }
 
 /* module setup */

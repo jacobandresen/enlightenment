@@ -40,6 +40,7 @@ struct _Config_Face
    E_Config_Dialog *config_dialog;
    E_Menu *menu;
    Ecore_Thread *th;
+   Tempthread *tth;
 
    Eina_Bool have_temp E_BITFIELD;
 };
