@@ -69,9 +69,13 @@ _lokker_state_set(int state)
 
    EINA_LIST_FOREACH(edd->elock_wnd_list, l, lp)
      {
-        edje_object_signal_emit(lp->login_box, signal_desklock, "e");
-        edje_object_signal_emit(lp->bg_object, signal_desklock, "e");
-        edje_object_part_text_set(lp->login_box, "e.text.title", text);
+        if (lp->login_box)
+          {
+             edje_object_signal_emit(lp->login_box, signal_desklock, "e");
+             edje_object_part_text_set(lp->login_box, "e.text.title", text);
+          }
+        if (lp->bg_object)
+          edje_object_signal_emit(lp->bg_object, signal_desklock, "e");
      }
 }
 
@@ -86,6 +90,7 @@ _text_passwd_update(void)
    if (!edd) return;
 
    len = eina_unicode_utf8_get_len(edd->passwd);
+   if (len >= PASSWD_LEN) len = PASSWD_LEN - 1;
    for (i = 0, pp = passwd_hidden; i < len; i++, pp++)
      *pp = '*';
    *pp = 0;
@@ -203,7 +208,8 @@ _pin_click(void *data EINA_UNUSED, Evas_Object *obj, const char *sig EINA_UNUSED
         _lokker_null();
         _lokker_unselect();
      }
-   if ((strlen(edd->passwd) < (PASSWD_LEN - strlen(name))))
+   if ((strlen(name) < PASSWD_LEN) &&
+       (strlen(edd->passwd) < (PASSWD_LEN - strlen(name))))
      {
         strcat(edd->passwd, name);
         _text_passwd_update();
@@ -672,7 +678,7 @@ _lokker_cb_zone_del(void *data EINA_UNUSED,
    Eina_List *l;
    if (!edd) return ECORE_CALLBACK_PASS_ON;
    if ((eina_list_count(e_comp->zones) == 1) && (e_config->desklock_login_box_zone == -2))
-     edd->move_handler = ecore_event_handler_del(edd->move_handler);
+     E_FREE_FUNC(edd->move_handler, ecore_event_handler_del);
 
    l = _lokker_popup_find(ev->zone);
    if (l)
@@ -697,7 +703,8 @@ _lokker_cb_zone_move_resize(void *data EINA_UNUSED,
      if (lp->zone == ev->zone)
        {
           evas_object_resize(lp->bg_object, ev->zone->w, ev->zone->h);
-          e_comp_object_util_center_on(lp->login_box, lp->comp_object);
+          if (lp->login_box)
+            e_comp_object_util_center_on(lp->login_box, lp->comp_object);
           break;
        }
    return ECORE_CALLBACK_PASS_ON;
@@ -706,6 +713,7 @@ _lokker_cb_zone_move_resize(void *data EINA_UNUSED,
 static int
 _desklock_auth(char *passwd)
 {
+   if (_auth_child_exit_handler) return 0;
    _lokker_state_set(LOKKER_STATE_CHECKING);
    _auth_child_pid = e_auth_begin(passwd);
    if (_auth_child_pid > 0)
@@ -725,7 +733,8 @@ _lokker_caps_hint_update(const char *msg)
    if (!edd) return;
    EINA_LIST_FOREACH(edd->elock_wnd_list, l, lp)
      {
-        edje_object_part_text_set(lp->login_box, "e.text.hint", msg);
+        if (lp->login_box)
+          edje_object_part_text_set(lp->login_box, "e.text.hint", msg);
      }
 }
 
@@ -905,7 +914,8 @@ lokker_key_down(Ecore_Event_Key *ev)
    else
      {
         /* here we have to grab a password */
-        if (ev->compose && (ev->string[0] >= 0x20) && (ev->string[0] != 0x7f))
+        if (ev->compose && ((unsigned char)ev->compose[0] >= 0x20) &&
+            (ev->compose[0] != 0x7f))
           {
              if (lokker_is_pin())
                {
@@ -914,7 +924,8 @@ lokker_key_down(Ecore_Event_Key *ev)
 
                   for (c = ev->compose; c[0]; c++)
                     {
-                       if (!isdigit(c[0])) return ECORE_CALLBACK_DONE;
+                       if (!isdigit((unsigned char)c[0]))
+                         return ECORE_CALLBACK_DONE;
                     }
                }
              if (edd->selected)
@@ -922,7 +933,8 @@ lokker_key_down(Ecore_Event_Key *ev)
                   _lokker_null();
                   _lokker_unselect();
                }
-             if ((strlen(edd->passwd) < (PASSWD_LEN - strlen(ev->compose))))
+             if ((strlen(ev->compose) < PASSWD_LEN) &&
+                 (strlen(edd->passwd) < (PASSWD_LEN - strlen(ev->compose))))
                {
                   strcat(edd->passwd, ev->compose);
                   _text_passwd_update();
@@ -987,10 +999,13 @@ lokker_unlock(void)
 {
    if (!edd) return;
    e_auth_fprint_end();
+   E_FREE_FUNC(_auth_child_exit_handler, ecore_event_handler_del);
+   _auth_child_pid = -1;
    E_FREE_LIST(edd->elock_wnd_list, _lokker_popup_free);
    e_pointer_type_pop(e_comp->pointer, edd, "default");
    E_FREE_LIST(edd->handlers, ecore_event_handler_del);
-   if (edd->move_handler) ecore_event_handler_del(edd->move_handler);
+   E_FREE_FUNC(edd->move_handler, ecore_event_handler_del);
+   e_util_memclear(edd->passwd, PASSWD_LEN);
 
 #ifdef HAVE_MLOCK
    munlock(edd, sizeof(Lokker_Data));
