@@ -52,6 +52,22 @@ static E_Dialog *grab_dlg = NULL;
 static Ecore_Window grab_win = 0;
 static Eina_List *grab_hdls = NULL;
 
+static void
+_grab_win_release(void)
+{
+   if (!grab_win) return;
+#ifndef HAVE_WAYLAND_ONLY
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     {
+        e_grabinput_release(grab_win, grab_win);
+        ecore_x_window_free(grab_win);
+     }
+   else
+#endif
+     e_comp_ungrab_input(EINA_FALSE, EINA_TRUE);
+   grab_win = 0;
+}
+
 E_Config_Dialog *
 e_int_config_acpibindings(Evas_Object *parent EINA_UNUSED,
                           const char *params EINA_UNUSED)
@@ -126,14 +142,7 @@ _free_data(E_Config_Dialog *cfd  EINA_UNUSED,
    EINA_LIST_FREE(grab_hdls, hdl)
      ecore_event_handler_del(hdl);
 
-   if (grab_win)
-     {
-        e_grabinput_release(grab_win, grab_win);
-#ifndef HAVE_WAYLAND_ONLY
-        ecore_x_window_free(grab_win);
-#endif
-     }
-   grab_win = 0;
+   _grab_win_release();
 
    if (grab_dlg)
      {
@@ -537,10 +546,18 @@ _cb_add_binding(void *data,
    elm_win_borderless_set(grab_dlg->win, EINA_TRUE);
 
 #ifndef HAVE_WAYLAND_ONLY
-   grab_win = ecore_x_window_input_new(e_comp->root, 0, 0, 1, 1);
-   ecore_x_window_show(grab_win);
-   e_grabinput_get(grab_win, 0, grab_win);
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     {
+        grab_win = ecore_x_window_input_new(e_comp->root, 0, 0, 1, 1);
+        ecore_x_window_show(grab_win);
+        e_grabinput_get(grab_win, 0, grab_win);
+     }
+   else
 #endif
+     {
+        if (e_comp_grab_input(EINA_FALSE, EINA_TRUE))
+          grab_win = e_comp->ee_win;
+     }
 
    grab_hdls =
      eina_list_append(grab_hdls,
@@ -640,11 +657,7 @@ _cb_grab_key_down(void *data,
           ecore_event_handler_del(hdl);
 
         /* kill the dialog window */
-        e_grabinput_release(grab_win, grab_win);
-#ifndef HAVE_WAYLAND_ONLY
-        ecore_x_window_free(grab_win);
-#endif
-        grab_win = 0;
+        _grab_win_release();
         e_object_del(E_OBJECT(grab_dlg));
         grab_dlg = NULL;
 
@@ -672,11 +685,7 @@ _cb_acpi_event(void *data,
      ecore_event_handler_del(hdl);
 
    /* kill the dialog window */
-   e_grabinput_release(grab_win, grab_win);
-#ifndef HAVE_WAYLAND_ONLY
-   ecore_x_window_free(grab_win);
-#endif
-   grab_win = 0;
+   _grab_win_release();
    e_object_del(E_OBJECT(grab_dlg));
    grab_dlg = NULL;
 
