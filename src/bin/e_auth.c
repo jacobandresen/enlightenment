@@ -138,6 +138,7 @@ _cb_verify_stop(void *data EINA_UNUSED, const Eldbus_Message *m EINA_UNUSED,
    Eldbus_Message *m2;
    Eldbus_Message_Iter *iter;
 
+   if (!proxy_fprint_device) return;
    L("FP: verify stop.... finger_name=%s", finger_name ? finger_name : "NULL");
    if (!finger_name) finger_name = eina_stringshare_add("right-index-finger");
    m2 = eldbus_proxy_method_call_new(proxy_fprint_device, "VerifyStart");
@@ -154,6 +155,7 @@ _verify_begin(void)
 {
    Eldbus_Message *m2;
 
+   if (!proxy_fprint_device) return;
    L("FP: verify begin...");
    m2 = eldbus_proxy_method_call_new(proxy_fprint_device, "VerifyStop");
    if (m2)
@@ -199,12 +201,12 @@ _cb_verify(void *data EINA_UNUSED, const Eldbus_Message *m)
      {
         _verify_begin();
      }
-   if (ev->status == E_AUTH_FPRINT_STATUS_AUTH)
+   if ((ev->status == E_AUTH_FPRINT_STATUS_AUTH) && proxy_fprint_device)
      {
         Eldbus_Message *m2;
 
         m2 = eldbus_proxy_method_call_new(proxy_fprint_device, "Release");
-        eldbus_proxy_send(proxy_fprint_device, m2, NULL, NULL, -1);
+        if (m2) eldbus_proxy_send(proxy_fprint_device, m2, NULL, NULL, -1);
      }
 }
 
@@ -258,6 +260,7 @@ _cb_claim(void *data EINA_UNUSED, const Eldbus_Message *m EINA_UNUSED,
    const char *name = NULL, *text = NULL;
 
    L("FP: claim");
+   if ((!proxy) || (!user_name)) return;
    if (eldbus_message_error_get(m, &name, &text))
      {
         L("FP: Fprint err: %s %s", name, text);
@@ -266,6 +269,7 @@ _cb_claim(void *data EINA_UNUSED, const Eldbus_Message *m EINA_UNUSED,
    // ListEnrolledFingrs '$USER' -> "as"
    L("FP: claim ok");
    m2 = eldbus_proxy_method_call_new(proxy, "ListEnrolledFingers");
+   if (!m2) return;
    iter = eldbus_message_iter_get(m2);
    eldbus_message_iter_basic_append(iter, 's', user_name);
    eldbus_proxy_send(proxy, m2, _cb_list_enrolled_fingers, NULL, -1);
@@ -321,6 +325,7 @@ _cb_get_default_device(void *data EINA_UNUSED, const Eldbus_Message *m,
    const char *name = NULL, *text = NULL;
 
    L("FP: get default device...");
+   if ((!conn) || (!obj_fprint) || (!user_name)) return;
    if (eldbus_message_error_get(m, &name, &text))
      {
         L("FP: Fprint err: %s %s", name, text);
@@ -349,9 +354,12 @@ _cb_get_default_device(void *data EINA_UNUSED, const Eldbus_Message *m,
                                              _cb_verify, NULL);
              // Claim '$USER'
              m2 = eldbus_proxy_method_call_new(proxy, "Claim");
-             iter = eldbus_message_iter_get(m2);
-             eldbus_message_iter_basic_append(iter, 's', user_name);
-             eldbus_proxy_send(proxy, m2, _cb_claim, NULL, -1);
+             if (m2)
+               {
+                  iter = eldbus_message_iter_get(m2);
+                  eldbus_message_iter_basic_append(iter, 's', user_name);
+                  eldbus_proxy_send(proxy, m2, _cb_claim, NULL, -1);
+               }
           }
      }
 }
@@ -365,6 +373,7 @@ e_auth_fprint_begin(const char *user)
    L("FP: e_auth_fprint_begin");
    if (conn)
      {
+        e_auth_fprint_end();
         eina_stringshare_replace(&user_name, user);
         obj = eldbus_object_get(conn, "net.reactivated.Fprint",
                                 "/net/reactivated/Fprint/Manager");
@@ -381,7 +390,7 @@ e_auth_fprint_begin(const char *user)
 
                   proxy_fprint = proxy;
                   m = eldbus_proxy_method_call_new(proxy, "GetDefaultDevice");
-                  eldbus_proxy_send(proxy, m, _cb_get_default_device, NULL, -1);
+                  if (m) eldbus_proxy_send(proxy, m, _cb_get_default_device, NULL, -1);
                }
           }
      }
@@ -394,12 +403,12 @@ e_auth_fprint_end(void)
      {
         if (obj_fprint_device)
           {
-             Eldbus_Message *m2;
-
-             m2 = eldbus_proxy_method_call_new(proxy_fprint_device, "Release");
-             eldbus_proxy_send(proxy_fprint_device, m2, NULL, NULL, -1);
              if (proxy_fprint_device)
                {
+                  Eldbus_Message *m2;
+
+                  m2 = eldbus_proxy_method_call_new(proxy_fprint_device, "Release");
+                  if (m2) eldbus_proxy_send(proxy_fprint_device, m2, NULL, NULL, -1);
                   eldbus_proxy_unref(proxy_fprint_device);
                   proxy_fprint_device = NULL;
                }
