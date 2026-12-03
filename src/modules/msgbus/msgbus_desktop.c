@@ -37,6 +37,9 @@ cb_desktop_show(const Eldbus_Service_Interface *iface EINA_UNUSED,
      }
 
    zone = e_zone_current_get();
+   if (!zone) return reply;
+   if ((x < 0) || (y < 0) || (x >= zone->desk_x_count) || (y >= zone->desk_y_count))
+     return reply;
    DBG("show desktop %d,%d from zone %p.", x, y, zone);
    e_zone_desk_flip_to(zone, x, y);
    return reply;
@@ -51,13 +54,14 @@ cb_desktop_show_by_name(const Eldbus_Service_Interface *iface EINA_UNUSED,
    E_Zone *zone;
    unsigned int i, count;
 
-   if (!eldbus_message_arguments_get(msg, "s", &name))
+   if (!eldbus_message_arguments_get(msg, "s", &name) || !name)
      {
         ERR("could not get Show arguments");
         return reply;
      }
 
    zone = e_zone_current_get();
+   if (!zone) return reply;
    DBG("show desktop %s from zone %p.", name, zone);
    count = zone->desk_x_count * zone->desk_y_count;
    for (i = 0; i < count; i++)
@@ -148,7 +152,7 @@ cb_desktop_bglist(const Eldbus_Service_Interface *iface EINA_UNUSED,
    main_iter = eldbus_message_iter_get(reply);
    if (!main_iter) return reply;
 
-   if (!eldbus_message_iter_arguments_append(main_iter, "a(iiiis)", &array))
+   if (!eldbus_message_iter_arguments_append(main_iter, "a(iiis)", &array))
      return reply;
 
    EINA_LIST_FOREACH(e_config->desktop_backgrounds, list, bg)
@@ -158,9 +162,9 @@ cb_desktop_bglist(const Eldbus_Service_Interface *iface EINA_UNUSED,
         if (!bg || !bg->file) continue;
         DBG("Background zone=%d pos=%d,%d path=%s",
             bg->zone, bg->desk_x, bg->desk_y, bg->file);
-        eldbus_message_iter_arguments_append(array, "(iiiis)", &s);
+        eldbus_message_iter_arguments_append(array, "(iiis)", &s);
         if (!s) continue;
-        eldbus_message_iter_arguments_append(s, "iiiis", bg->zone,
+        eldbus_message_iter_arguments_append(s, "iiis", bg->zone,
                                             bg->desk_x, bg->desk_y, bg->file);
         eldbus_message_iter_container_close(array, s);
      }

@@ -16,8 +16,8 @@ cb_langs(const Eldbus_Service_Interface *iface EINA_UNUSED,
 {
    Eldbus_Message *reply = eldbus_message_method_return_new(msg);
    Eldbus_Message_Iter *main_iter, *array;
-   const Eina_List *l;
-   const char *str;
+   Eina_List *langs;
+   char *str;
 
    if (!reply) return NULL;
 
@@ -25,10 +25,12 @@ cb_langs(const Eldbus_Service_Interface *iface EINA_UNUSED,
    eldbus_message_iter_arguments_append(main_iter, "as", &array);
    if (!array) return reply;
 
-   EINA_LIST_FOREACH(e_intl_language_list(), l, str)
+   langs = e_intl_language_list();
+   EINA_LIST_FREE(langs, str)
      {
         DBG("language: %s", str);
         eldbus_message_iter_basic_append(array, 's', str);
+        free(str);
      }
    eldbus_message_iter_container_close(main_iter, array);
    return reply;

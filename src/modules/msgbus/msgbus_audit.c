@@ -21,7 +21,11 @@ cb_audit_timer_dump(const Eldbus_Service_Interface *iface EINA_UNUSED,
    if (!tmp)
      eldbus_message_arguments_append
        (reply, "s", "Not enable, recompile Ecore with ecore_timer_dump.");
-   else eldbus_message_arguments_append(reply, "s", tmp);
+   else
+     {
+        eldbus_message_arguments_append(reply, "s", tmp);
+        free(tmp);
+     }
    return reply;
 }
 

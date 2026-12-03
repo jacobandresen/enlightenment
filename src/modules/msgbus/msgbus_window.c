@@ -142,7 +142,8 @@ _e_msgbus_window_sendtodesktop_cb( const Eldbus_Service_Interface *iface EINA_UN
           {
              if ((int)zone->num == zonenum)
                {
-                  if (xdesk < zone->desk_x_count && ydesk < zone->desk_y_count)
+                  if ((xdesk >= 0) && (ydesk >= 0) &&
+                      (xdesk < zone->desk_x_count) && (ydesk < zone->desk_y_count))
                     {
                        E_Desk *old_desk = ec->desk;
                        Eina_Bool was_focused = e_client_stack_focused_get(ec);

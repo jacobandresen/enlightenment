@@ -29,6 +29,14 @@ static const Eldbus_Service_Interface_Desc profile = {
    "org.enlightenment.wm.Profile", profile_methods, NULL, NULL, NULL, NULL
 };
 
+static Eina_Bool
+_profile_name_valid(const char *prof)
+{
+   if ((!prof) || (!prof[0])) return EINA_FALSE;
+   if (strchr(prof, '/') || strstr(prof, "..")) return EINA_FALSE;
+   return EINA_TRUE;
+}
+
 /* Profile Handlers */
 static Eldbus_Message *
 _e_msgbus_profile_set_cb(const Eldbus_Service_Interface *iface EINA_UNUSED,
@@ -37,7 +45,7 @@ _e_msgbus_profile_set_cb(const Eldbus_Service_Interface *iface EINA_UNUSED,
    char *prof;
    Eldbus_Message *reply = eldbus_message_method_return_new(msg);
 
-   if (!eldbus_message_arguments_get(msg, "s", &prof))
+   if (!eldbus_message_arguments_get(msg, "s", &prof) || !_profile_name_valid(prof))
      return reply;
 
    e_config_save_flush();
@@ -58,7 +66,7 @@ _e_msgbus_profile_get_cb(const Eldbus_Service_Interface *iface EINA_UNUSED,
 
    EINA_SAFETY_ON_NULL_RETURN_VAL(reply, NULL);
    prof = e_config_profile_get();
-   eldbus_message_arguments_append(reply, "s", prof);
+   eldbus_message_arguments_append(reply, "s", prof ? prof : "");
    return reply;
 }
 
@@ -98,7 +106,7 @@ _e_msgbus_profile_add_cb(const Eldbus_Service_Interface *iface EINA_UNUSED,
    char *prof;
    Eldbus_Message *reply = eldbus_message_method_return_new(msg);
 
-   if (!eldbus_message_arguments_get(msg, "s", &prof))
+   if (!eldbus_message_arguments_get(msg, "s", &prof) || !_profile_name_valid(prof))
      return reply;
    e_config_profile_add(prof);
 
@@ -110,10 +118,12 @@ _e_msgbus_profile_delete_cb(const Eldbus_Service_Interface *iface EINA_UNUSED,
                             const Eldbus_Message *msg)
 {
    char *prof;
+   const char *cur;
 
-   if (!eldbus_message_arguments_get(msg, "s", &prof))
+   if (!eldbus_message_arguments_get(msg, "s", &prof) || !_profile_name_valid(prof))
      return eldbus_message_method_return_new(msg);
-   if (!strcmp(e_config_profile_get(), prof))
+   cur = e_config_profile_get();
+   if (cur && !strcmp(cur, prof))
      return eldbus_message_error_new(msg,
                                     "org.enlightenment.DBus.InvalidArgument",
                                     "Can't delete active prof");

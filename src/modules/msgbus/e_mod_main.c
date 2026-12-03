@@ -14,6 +14,7 @@ E_API void *
 e_modapi_init(E_Module *m)
 {
    ifaces = eina_array_new(10);
+   if (!ifaces) return NULL;
    msgbus_lang_init(ifaces);
    msgbus_desktop_init(ifaces);
    msgbus_audit_init(ifaces);
