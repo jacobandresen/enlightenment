@@ -344,6 +344,7 @@ e_hints_client_stacking_set(void)
    Ecore_X_Window *clients = NULL;
    const char *name;
 
+   if (!e_comp_util_has_x()) return;
 //#define CLIENT_STACK_DEBUG
    /* Get client count */
    c = 20 + (e_clients_count() * 2);
@@ -363,17 +364,17 @@ e_hints_client_stacking_set(void)
              name = evas_object_name_get(ec->frame);
              if (!((name) && (!strcmp(name, "layer_obj"))))
                {
+                  if (i >= c)
+                    {
+                       ERR("Window list size greater than window count.");
+                       break;
+                    }
                   clients[i++] = e_client_util_win_get(ec);
                   count++;
                }
 #ifdef CLIENT_STACK_DEBUG
              ll = eina_list_append(ll, ec);
 #endif
-             if (i > c)
-               {
-                  ERR("Window list size greater than window count.");
-                  break;
-               }
           }
      }
    /* XXX: it should be "more correct" to be setting the stacking atom as "windows per root"
@@ -1740,7 +1741,7 @@ e_hints_scale_update(void)
 #else
    unsigned int scale = e_scale * 1000;
 
-   if (e_comp->root)
+   if (e_comp_util_has_x() && e_comp->root)
      ecore_x_window_prop_card32_set(e_comp->root, ATM_ENLIGHTENMENT_SCALE, &scale, 1);
 #endif
 }
