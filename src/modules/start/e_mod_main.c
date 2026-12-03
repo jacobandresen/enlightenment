@@ -84,6 +84,7 @@ _gc_shutdown(E_Gadcon_Client *gcc)
         e_menu_post_deactivate_callback_set(inst->main_menu, NULL, NULL);
         e_object_del(E_OBJECT(inst->main_menu));
         inst->main_menu = NULL;
+        e_gadcon_locked_set(inst->gcc->gadcon, 0);
      }
    evas_object_del(inst->o_button);
    free(inst);
@@ -220,8 +221,9 @@ _button_cb_mouse_down(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_UNU
                                           &cx, &cy, NULL, NULL);
         x += cx;
         y += cy;
-        if (!inst->main_menu)
-          inst->main_menu = e_int_menus_main_new();
+        if (inst->main_menu)
+          return;
+        inst->main_menu = e_int_menus_main_new();
         if (inst->main_menu)
           {
              int dir;
@@ -328,8 +330,8 @@ e_modapi_init(E_Module *m)
 E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
-   start_module = NULL;
    e_gadcon_provider_unregister(&_gadcon_class);
+   start_module = NULL;
    return 1;
 }
 
