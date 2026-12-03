@@ -24,6 +24,8 @@ static E_Client *shot_ec = NULL;
 static E_Zone *shot_zone = NULL;
 static char *shot_params;
 
+static void _shot_post(void *buffer EINA_UNUSED, Evas *e EINA_UNUSED, void *event EINA_UNUSED);
+
 static void
 _cb_client_del(void *data EINA_UNUSED, void *obj EINA_UNUSED)
 {
@@ -47,7 +49,13 @@ _cb_client_del(void *data EINA_UNUSED, void *obj EINA_UNUSED)
         ecore_timer_del(border_timer);
         border_timer = NULL;
      }
-   E_FREE_FUNC(snap, evas_object_del);
+   if (snap)
+     {
+        evas_event_callback_del(e_comp->evas, EVAS_CALLBACK_RENDER_POST, _shot_post);
+        E_FREE_FUNC(snap, evas_object_del);
+     }
+   shot_ec = NULL;
+   shot_zone = NULL;
    E_FREE(shot_params);
 }
 
@@ -400,7 +408,13 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
         ecore_timer_del(border_timer);
         border_timer = NULL;
      }
-   E_FREE_FUNC(snap, evas_object_del);
+   if (snap)
+     {
+        evas_event_callback_del(e_comp->evas, EVAS_CALLBACK_RENDER_POST, _shot_post);
+        E_FREE_FUNC(snap, evas_object_del);
+     }
+   shot_ec = NULL;
+   shot_zone = NULL;
    E_FREE(shot_params);
    if (maug)
      {
@@ -413,9 +427,21 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
         e_action_del("shot");
         act = NULL;
      }
+   if (delay_act)
+     {
+        e_action_predef_name_del("Screen", "Take Screenshot with Delay");
+        e_action_del("shot_delay");
+        delay_act = NULL;
+     }
+   if (border_act)
+     {
+        e_action_predef_name_del("Window : Actions", "Take Shot");
+        e_action_del("border_shot");
+        border_act = NULL;
+     }
 
    shot_module = NULL;
-   e_int_client_menu_hook_del(border_hook);
+   E_FREE_FUNC(border_hook, e_int_client_menu_hook_del);
    ecore_con_url_shutdown();
    return 1;
 }
