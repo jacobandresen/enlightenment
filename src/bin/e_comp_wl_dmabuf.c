@@ -66,10 +66,13 @@ linux_dmabuf_buffer_unref(struct linux_dmabuf_buffer *buffer)
    buffer->refs--;
    if (buffer->refs > 0) return;
 
-   for (i = 0; i < buffer->attributes.n_planes; i++)
+   for (i = 0; i < MAX_DMABUF_PLANES; i++)
      {
-        close(buffer->attributes.fd[i]);
-        buffer->attributes.fd[i] = -1;
+        if (buffer->attributes.fd[i] >= 0)
+          {
+             close(buffer->attributes.fd[i]);
+             buffer->attributes.fd[i] = -1;
+          }
      }
 
    buffer->attributes.n_planes = 0;
@@ -409,6 +412,7 @@ params_create_common(struct wl_client *client, struct wl_resource *params_resour
 
 err_buffer:
    if (buffer->user_data_destroy_func) buffer->user_data_destroy_func(buffer);
+   goto err_out;
 
 err_failed:
    if (buffer_id == 0)
@@ -644,6 +648,11 @@ _dmabuf_table_build(void)
      }
 
    entries = eina_array_new(64);
+   if (!entries)
+     {
+        free(formats);
+        return EINA_FALSE;
+     }
    for (i = 0; i < num_formats; i++)
      {
         uint64_t *modifiers = NULL;
@@ -871,7 +880,7 @@ bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32
    struct wl_resource *resource;
    int *formats = NULL;
    uint64_t *modifiers = NULL;
-   int num_formats, num_modifiers;
+   int num_formats = 0, num_modifiers = 0;
    uint64_t modifier_invalid = DRM_FORMAT_MOD_INVALID;
    int i, j;
 
@@ -899,11 +908,15 @@ bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32
     * Use EGL_EXT_image_dma_buf_import_modifiers to query and advertise
     * format/modifier codes.
     */
-   e_pixmap_dmabuf_formats_query(&formats, &num_formats);
+   if (!e_pixmap_dmabuf_formats_query(&formats, &num_formats))
+     return;
 
    for (i = 0; i < num_formats; i++)
      {
-        e_pixmap_dmabuf_modifiers_query(formats[i], &modifiers, &num_modifiers);
+        modifiers = NULL;
+        num_modifiers = 0;
+        if (!e_pixmap_dmabuf_modifiers_query(formats[i], &modifiers, &num_modifiers))
+          num_modifiers = 0;
 
         /* send DRM_FORMAT_MOD_INVALID token when no modifiers are supported
          * for this format */
@@ -950,7 +963,10 @@ bind_linux_dmabuf(struct wl_client *client, void *data, uint32_t version, uint32
 EINTERN int
 linux_dmabuf_setup(struct wl_display *display)
 {
+   static Eina_Bool dmabuf_setup_done = EINA_FALSE;
    int version = 3;
+
+   if (dmabuf_setup_done) return 0;
 
    /* A client that sees the global prefers it to shm, so offering an import
     * path that does not exist would leave its buffers with nowhere to go. */
@@ -981,6 +997,7 @@ linux_dmabuf_setup(struct wl_display *display)
                          NULL, bind_linux_dmabuf))
      return -1;
 
+   dmabuf_setup_done = EINA_TRUE;
    return 0;
 }
 
