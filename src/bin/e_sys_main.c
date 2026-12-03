@@ -21,6 +21,8 @@
 #include <pwd.h>
 #include <grp.h>
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #ifdef HAVE_ALLOCA_H
 #include <alloca.h>
 #endif
@@ -43,7 +45,7 @@ static int       auth_action_ok(char *a,
 static int       auth_etc_enlightenment_sysactions(char *a,
                                                    char *u,
                                                    char **g);
-static void      auth_etc_enlightenment_sysactions_perm(char *path);
+static void      auth_etc_enlightenment_sysactions_perm(int fd);
 static char     *get_word(char *s,
                           char *d);
 /* local subsystem globals */
@@ -271,7 +273,6 @@ main(int argc,
      {
         int ret = 0;
         const char *mp = NULL;
-        Eina_Strbuf *buf = NULL;
 
         if (!act) exit(40);
         if (!mount_args_check(argc, argv, act)) exit(40);
@@ -317,11 +318,21 @@ main(int argc,
                   exit(40);
                }
           }
-        buf = eina_strbuf_new();
-        if (!buf) exit(30);
-        for (i = 1; i < argc; i++)
-          eina_strbuf_append_printf(buf, "%s ", argv[i]);
-        ret = system(eina_strbuf_string_get(buf));
+        pid_t child;
+        int status = 0;
+
+        child = fork();
+        if (child < 0) exit(30);
+        if (child == 0)
+          {
+             execv(argv[1], &argv[1]);
+             _exit(127);
+          }
+        while (waitpid(child, &status, 0) < 0)
+          {
+             if (errno != EINTR) exit(30);
+          }
+        ret = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
         if ((!strcmp(act, "umount")) && (!ret))
           {
              Eina_Iterator *it;
@@ -376,7 +387,7 @@ static Eina_Bool
 mountopts_check(const char *opts)
 {
    char buf[64];
-   const char *p;
+   char *p, *next;
    char *end;
    unsigned long muid;
    Eina_Bool nosuid, nodev, noexec, nuid;
@@ -385,45 +396,44 @@ mountopts_check(const char *opts)
 
    /* these are the only possible options which can be present here; check them strictly */
    if (eina_strlcpy(buf, opts, sizeof(buf)) >= sizeof(buf)) return EINA_FALSE;
-   for (p = buf; p && p[1]; p = strchr(p + 1, ','))
+   for (p = buf; p && *p; p = next)
      {
-        if (p[0] == ',') p++;
-#define CMP(OPT) \
-  if (!strncmp(p, OPT, sizeof(OPT) - 1))
-
-        CMP("nosuid,")
-        {
-           nosuid = EINA_TRUE;
-           continue;
-        }
-        CMP("nodev,")
-        {
-           nodev = EINA_TRUE;
-           continue;
-        }
-        CMP("noexec,")
-        {
-           noexec = EINA_TRUE;
-           continue;
-        }
-        CMP("utf8,") continue;
-        CMP("utf8=0,") continue;
-        CMP("utf8=1,") continue;
-        CMP("iocharset=utf8,") continue;
-        CMP("uid=")
-        {
-           p += 4;
-           errno = 0;
-
-           if (!check_is_num_to_comma(p)) return EINA_FALSE;
-           muid = strtoul(p, &end, 10);
-           if (muid == ULONG_MAX) return EINA_FALSE;
-           if (errno) return EINA_FALSE;
-           if (end[0] != ',') return EINA_FALSE;
-           if (muid != uid) return EINA_FALSE;
-           nuid = EINA_TRUE;
-           continue;
-        }
+        next = strchr(p, ',');
+        if (next)
+          {
+             *next = '\0';
+             next++;
+          }
+        if (!*p) continue;
+        if (!strcmp(p, "nosuid"))
+          {
+             nosuid = EINA_TRUE;
+             continue;
+          }
+        if (!strcmp(p, "nodev"))
+          {
+             nodev = EINA_TRUE;
+             continue;
+          }
+        if (!strcmp(p, "noexec"))
+          {
+             noexec = EINA_TRUE;
+             continue;
+          }
+        if (!strcmp(p, "utf8") || !strcmp(p, "utf8=0") ||
+            !strcmp(p, "utf8=1") || !strcmp(p, "iocharset=utf8"))
+          continue;
+        if (!strncmp(p, "uid=", 4))
+          {
+             p += 4;
+             errno = 0;
+             if (!*p || !check_is_num_to_comma(p)) return EINA_FALSE;
+             muid = strtoul(p, &end, 10);
+             if (errno || (muid == ULONG_MAX) || (*end != '\0')) return EINA_FALSE;
+             if (muid != uid) return EINA_FALSE;
+             nuid = EINA_TRUE;
+             continue;
+          }
         return EINA_FALSE;
      }
    if ((!nosuid) || (!nodev) || (!noexec) || (!nuid)) return EINA_FALSE;
@@ -509,6 +519,7 @@ mount_args_check(int argc, char **argv, const char *action)
           {
              if (!check_sane_dev(argv[4])) return EINA_FALSE;
           }
+        if (strncmp(argv[5], "/media/", 7)) return EINA_FALSE;
         if (!check_sane_path(argv[5])) return EINA_FALSE;
 
         node = strrchr(argv[5], '/');
@@ -564,32 +575,35 @@ auth_action_ok(char *a,
 {
    struct passwd *pw;
    struct group *gp;
-   char *usr = NULL, **grp, *g;
+   char *usr = NULL, **grp;
    int ret, i, j;
 
    pw = getpwuid(uid);
-   if (!pw) return 0;
-   usr = pw->pw_name;
+   if (!pw || !pw->pw_name) return 0;
+   usr = strdup(pw->pw_name);
    if (!usr) return 0;
-   grp = alloca(sizeof(char *) * (gn + 1 + 1));
+   grp = calloc((size_t)gn + 2, sizeof(char *));
+   if (!grp)
+     {
+        free(usr);
+        return 0;
+     }
    j = 0;
    gp = getgrgid(gid);
-   if (gp)
+   if (gp && gp->gr_name)
      {
-        grp[j] = gp->gr_name;
-        j++;
+        grp[j] = strdup(gp->gr_name);
+        if (grp[j]) j++;
      }
    for (i = 0; i < gn; i++)
      {
         if (gl[i] != egid)
           {
              gp = getgrgid(gl[i]);
-             if (gp)
+             if (gp && gp->gr_name)
                {
-                  g = alloca(strlen(gp->gr_name) + 1);
-                  strcpy(g, gp->gr_name);
-                  grp[j] = g;
-                  j++;
+                  grp[j] = strdup(gp->gr_name);
+                  if (grp[j]) j++;
                }
           }
      }
@@ -598,6 +612,9 @@ auth_action_ok(char *a,
     * PREFIX/etc/enlightenment/sysactions.conf
     */
    ret = auth_etc_enlightenment_sysactions(a, usr, grp);
+   for (i = 0; i < j; i++) free(grp[i]);
+   free(grp);
+   free(usr);
    if (ret == 1) return 1;
    else if (ret == -1) return 0;
    return 0; // no sysactions.conf file found - just say no. bad system
@@ -625,7 +642,7 @@ auth_etc_enlightenment_sysactions(char *a,
         if (!f) return 0;
      }
 
-   auth_etc_enlightenment_sysactions_perm(file);
+   auth_etc_enlightenment_sysactions_perm(fileno(f));
 
    while (fgets(buf, sizeof(buf), f))
      {
@@ -680,7 +697,7 @@ auth_etc_enlightenment_sysactions(char *a,
           }
         else if (!strcmp(id, "action:"))
           {
-             while ((*pp) && (isspace(*pp)))
+             while ((*pp) && (isspace((unsigned char)*pp)))
                pp++;
              s = eina_hash_find(actions, ugname);
              if (s) eina_hash_del(actions, ugname, s);
@@ -719,16 +736,20 @@ done:
 }
 
 static void
-auth_etc_enlightenment_sysactions_perm(char *path)
+auth_etc_enlightenment_sysactions_perm(int fd)
 {
    struct stat st;
-   if (stat(path, &st) == -1)
-     return;
+   if (fstat(fd, &st) == -1)
+     {
+        printf("ERROR: COULD NOT STAT CONFIGURATION FILE\n");
+        exit(10);
+     }
 
-   if ((st.st_mode & S_IWGRP) || (st.st_mode & S_IXGRP) ||
+   if (!S_ISREG(st.st_mode) || (st.st_uid != 0) ||
+       (st.st_mode & S_IWGRP) || (st.st_mode & S_IXGRP) ||
        (st.st_mode & S_IWOTH) || (st.st_mode & S_IXOTH))
      {
-        printf("ERROR: CONFIGURATION FILE HAS BAD PERMISSIONS (writable by group and/or others)\n");
+        printf("ERROR: CONFIGURATION FILE HAS BAD OWNERSHIP OR PERMISSIONS\n");
         exit(10);
      }
 }
@@ -745,13 +766,13 @@ get_word(char *s,
      {
         if (p2 == d)
           {
-             if (isspace(*p1))
+             if (isspace((unsigned char)*p1))
                {
                   p1++;
                   continue;
                }
           }
-        if (isspace(*p1)) break;
+        if (isspace((unsigned char)*p1)) break;
         *p2 = *p1;
         p1++;
         p2++;
