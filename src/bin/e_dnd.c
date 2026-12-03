@@ -247,8 +247,10 @@ e_dnd_shutdown(void)
    E_FREE_LIST(_event_handlers, ecore_event_handler_del);
 
    eina_hash_free(_drop_win_hash);
+   _drop_win_hash = NULL;
 
    eina_hash_free(_drop_handlers_responsives);
+   _drop_handlers_responsives = NULL;
 
    eina_stringshare_del(_type_text_uri_list);
    eina_stringshare_del(_type_xds);
@@ -1087,12 +1089,18 @@ _e_drag_end(int x, int y)
                          char *data = _drag_current->data;
                          int size = _drag_current->data_size;
 
-                         if (data && data[size - 1])
+                         if (data && (size > 0) && data[size - 1])
                            {
+                              char *tmp;
+
                               /* Isn't nul terminated */
-                              size++;
-                              data = realloc(data, size);
-                              data[size - 1] = 0;
+                              tmp = realloc(data, size + 1);
+                              if (tmp)
+                                {
+                                   data = tmp;
+                                   data[size] = 0;
+                                   size++;
+                                }
                            }
                          _drag_current->data = data;
                          _drag_current->data_size = size;
@@ -1152,18 +1160,22 @@ static void
 _e_drag_free(E_Drag *drag)
 {
    unsigned int i;
+   Eina_Bool was_current = (drag == _drag_current);
 
    if (drag->timeout)
      {
         ecore_timer_del(drag->timeout);
         drag->timeout = NULL;
      }
-   if (drag == _drag_current)
+   if (was_current)
      {
         E_Event_Dnd_Leave leave_ev;
         E_Drop_Handler *h;
 
-        e_grabinput_release(_drag_win, _drag_win);
+#ifndef HAVE_WAYLAND_ONLY
+        if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+          e_grabinput_release(_drag_win, _drag_win);
+#endif
         _drag_win_root = 0;
 
         leave_ev.x = 0;
@@ -1182,9 +1194,8 @@ _e_drag_free(E_Drag *drag)
           drag->cb.finished(drag, 0);
         drag->cb.finished = NULL;
         drop_win = 0;
+        _drag_current = NULL;
      }
-
-   _drag_current = NULL;
 
    _drag_list = eina_list_remove(_drag_list, drag);
 
@@ -1193,21 +1204,24 @@ _e_drag_free(E_Drag *drag)
    for (i = 0; i < drag->num_types; i++)
      eina_stringshare_del(drag->types[i]);
    free(drag);
+   if (was_current)
+     {
 #ifndef HAVE_WAYLAND_ONLY
-   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
-     {
-        ecore_event_window_unregister(_drag_win);
-        if (_drag_win != e_comp->ee_win)
-          ecore_x_window_free(_drag_win);
-        ecore_x_window_shadow_tree_flush();
-     }
-   else
+        if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+          {
+             ecore_event_window_unregister(_drag_win);
+             if (_drag_win != e_comp->ee_win)
+               ecore_x_window_free(_drag_win);
+             ecore_x_window_shadow_tree_flush();
+          }
+        else
 #endif
-     {
-        e_comp_ungrab_input(1, 1);
+          {
+             e_comp_ungrab_input(1, 1);
+          }
+        e_bindings_disabled_set(0);
+        _drag_win = 0;
      }
-   e_bindings_disabled_set(0);
-   _drag_win = 0;
 }
 
 static Eina_Bool
