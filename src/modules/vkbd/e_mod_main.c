@@ -102,6 +102,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
      }
    _il_kbd_stop();
    eina_stringshare_del(il_kbd_cfg->dict);
+   eina_stringshare_del(il_kbd_cfg->zone_id);
    eina_stringshare_del(il_kbd_cfg->mod_dir);
 
    if (il_kbd_cfg->act_kbd_show)
@@ -117,7 +118,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    if (il_kbd_cfg->act_kbd_toggle)
      {
         e_action_predef_name_del("Virtual Keyboard", _("Toggle"));
-        e_action_del("vkbg_toggle");
+        e_action_del("vkbd_toggle");
      }
    E_FREE(il_kbd_cfg);
    E_CONFIG_DD_FREE(cd);
@@ -145,6 +146,7 @@ _il_kbd_start(void)
                       il_kbd_cfg->mod_dir,
                       il_kbd_cfg->mod_dir,
                       il_kbd_cfg->mod_dir);
+   if (!ki) return;
    ki->px = il_kbd_cfg->px;
    ki->py = il_kbd_cfg->py;
    e_kbd_int_update(ki);
