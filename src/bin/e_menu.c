@@ -200,16 +200,26 @@ e_menu_hide_all(void)
 
    EINA_LIST_FREE(_e_active_menus, m)
      {
-        if (m->post_deactivate_cb.func)
-          m->post_deactivate_cb.func(m->post_deactivate_cb.data, m);
         m->active = 0;
+        m->in_active_list = 0;
         if (m->comp_object == e_comp->autoclose.obj)
           e_comp_object_util_autoclose(NULL, NULL, NULL, NULL);
         _e_menu_unrealize(m);
-        m->in_active_list = 0;
+        if (m->post_deactivate_cb.func)
+          m->post_deactivate_cb.func(m->post_deactivate_cb.data, m);
         e_object_unref(E_OBJECT(m));
      }
-   if (_e_menu_grabbed)
+   if (_e_menu_win == e_comp->ee_win)
+     {
+        if (_e_menu_grabbed)
+          {
+             e_comp_ungrab_input(1, 1);
+             _e_menu_grabbed = EINA_FALSE;
+          }
+        _e_menu_win = UINT_MAX;
+        e_bindings_disabled_set(0);
+     }
+   else if (_e_menu_grabbed)
      {
         e_comp_ungrab_input(1, 1);
         _e_menu_grabbed = EINA_FALSE;
