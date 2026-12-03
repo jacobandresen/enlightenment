@@ -71,8 +71,8 @@ e_syscon_show(E_Zone *zone, const char *defact)
                   if (!a) continue;
                   if (sca->is_main == 2)
                     {
-                       a->func.go(NULL, sca->params);
                        e_syscon_hide();
+                       a->func.go(NULL, sca->params);
                        break;
                     }
                }
@@ -119,10 +119,8 @@ e_syscon_show(E_Zone *zone, const char *defact)
    o = e_flowlayout_add(evas);
    if (!popup)
      {
-        evas_object_del(o_bg);
         evas_object_del(o);
         evas_event_thaw(evas);
-        e_comp_ungrab_input(1, 1);
         return 0;
      }
    e_comp_object_util_del_list_append(popup, o);
@@ -148,6 +146,7 @@ e_syscon_show(E_Zone *zone, const char *defact)
    for (l = e_config->syscon.actions; l; l = l->next)
      {
         E_Config_Syscon_Action *sca;
+        const char *label;
         char buf[1024];
         E_Action *a;
         int disabled;
@@ -186,8 +185,8 @@ e_syscon_show(E_Zone *zone, const char *defact)
         else
           e_theme_edje_object_set(o, "base/theme/widgets",
                                   "e/widgets/syscon/item/button");
-        edje_object_part_text_set(o, "e.text.label",
-                                  _(e_action_predef_label_get(sca->action, sca->params)));
+        label = e_action_predef_label_get(sca->action, sca->params);
+        edje_object_part_text_set(o, "e.text.label", label ? _(label) : "");
         if (sca->icon)
           {
              o2 = e_icon_add(evas);
@@ -303,14 +302,19 @@ e_syscon_show(E_Zone *zone, const char *defact)
 void
 e_syscon_hide(void)
 {
+   Evas_Object *p;
+
    if (!popup) return;
 
+   p = popup;
+   popup = NULL;
+   o_bg = NULL;
    E_FREE_FUNC(deftimer, ecore_timer_del);
    eina_stringshare_replace(&do_defact, NULL);
    E_FREE_LIST(handlers, ecore_event_handler_del);
    e_comp_ungrab_input(1, 1);
-   evas_object_hide(popup);
-   E_FREE_FUNC(popup, evas_object_del);
+   evas_object_hide(p);
+   evas_object_del(p);
    o_selected_flow = o_selected = o_flow_extra = o_flow_main = o_flow_secondary = NULL;
 }
 
@@ -357,12 +361,20 @@ _cb_key_down(EINA_UNUSED void *data, Ecore_Event_Key *ev)
                     }
                }
           }
-        edje_object_signal_emit(o_selected, "e,state,focused", "e");
+        if (o_selected)
+          edje_object_signal_emit(o_selected, "e,state,focused", "e");
      }
    else if ((!strcmp(ev->key, "Right")) || (!strcmp(ev->key, "Down")) || (!strcmp(ev->key, "Tab")))
      {
         if (!o_selected)
-          o_selected_flow = o_flow_main, o_selected = e_flowlayout_pack_object_first(o_flow_main);
+          {
+             if (e_flowlayout_pack_count_get(o_flow_main))
+               o_selected_flow = o_flow_main, o_selected = e_flowlayout_pack_object_first(o_flow_main);
+             else if (e_flowlayout_pack_count_get(o_flow_secondary))
+               o_selected_flow = o_flow_secondary, o_selected = e_flowlayout_pack_object_first(o_flow_secondary);
+             else
+               o_selected_flow = o_flow_extra, o_selected = e_flowlayout_pack_object_first(o_flow_extra);
+          }
         else
           {
              edje_object_signal_emit(o_selected, "e,state,unfocused", "e");
@@ -389,7 +401,8 @@ _cb_key_down(EINA_UNUSED void *data, Ecore_Event_Key *ev)
                     }
                }
           }
-        edje_object_signal_emit(o_selected, "e,state,focused", "e");
+        if (o_selected)
+          edje_object_signal_emit(o_selected, "e,state,focused", "e");
      }
    else if ((!strcmp(ev->key, "KP_Enter")) || (!strcmp(ev->key, "Return")))
      {
@@ -431,8 +444,8 @@ _cb_key_down(EINA_UNUSED void *data, Ecore_Event_Key *ev)
                                  act_count++;
                                  if (act_count > 2)
                                    {
-                                      act->func.go(NULL, sca->params);
                                       e_syscon_hide();
+                                      act->func.go(NULL, sca->params);
                                       break;
                                    }
                               }
