@@ -1890,8 +1890,11 @@ _pager_popup_cb_timeout(void *data)
 #endif
    if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
      {
-        e_comp_ungrab_input(1, 1);
-        input_window = 0;
+        if (input_window)
+          {
+             e_comp_ungrab_input(0, 1);
+             input_window = 0;
+          }
      }
 
    return ECORE_CALLBACK_CANCEL;
@@ -1926,8 +1929,8 @@ _pager_popup_show(void)
 #endif
    if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
      {
+        if (!e_comp_grab_input(0, 1)) return 0;
         input_window = e_comp->ee_win;
-        e_comp_grab_input(0, 1);
      }
 
    handlers = eina_list_append
