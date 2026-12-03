@@ -79,6 +79,7 @@ static void _edje_tiling_icon_set(Evas_Object *o);
 static void _desk_config_apply(E_Desk *d, int old_nb_stacks, int new_nb_stacks);
 static void _update_current_desk(E_Desk *new);
 static void _client_drag_terminate(E_Client *ec);
+static void _clear_border_extras(void *data);
 
 /* Func Proto Requirements for Gadcon */
 static E_Gadcon_Client *_gc_init(E_Gadcon *gc, const char *name, const char *id, const char *style);
@@ -1388,23 +1389,17 @@ _frame_del_cb(void *data, Evas *evas EINA_UNUSED,
 }
 
 static void
-_e_client_extra_unregister_callbacks(void *_client_extra)
+_client_untrack_extra(Client_Extra *extra)
 {
-   Client_Extra *extra = _client_extra;
+   E_Client *ec;
 
-   _client_untrack(extra->client);
-}
+   if ((!extra) || (!extra->tracked))
+     return;
 
-static void
-_client_untrack(E_Client *ec)
-{
-   Client_Extra *extra = eina_hash_find(_G.client_extras, &ec);
-
-   if (!extra->tracked)
-      return;
-
+   ec = extra->client;
    extra->tracked = EINA_FALSE;
 
+   if (!ec || !ec->frame) return;
    evas_object_event_callback_del_full(ec->frame, EVAS_CALLBACK_DEL,
          _frame_del_cb, ec);
    evas_object_smart_callback_del_full(ec->frame, "maximize_done",
@@ -1415,6 +1410,23 @@ _client_untrack(E_Client *ec)
          _e_client_check_based_on_state_cb, ec);
    evas_object_smart_callback_del_full(ec->frame, "unstick",
          _e_client_check_based_on_state_cb, ec);
+}
+
+static void
+_e_client_extra_unregister_callbacks(void *_client_extra)
+{
+   Client_Extra *extra = _client_extra;
+
+   _client_untrack_extra(extra);
+   _clear_border_extras(extra);
+}
+
+static void
+_client_untrack(E_Client *ec)
+{
+   Client_Extra *extra = eina_hash_find(_G.client_extras, &ec);
+
+   _client_untrack_extra(extra);
 }
 
 static void
@@ -1625,6 +1637,15 @@ _clear_border_extras(void *data)
 {
    Client_Extra *extra = data;
 
+   E_FREE_FUNC(extra->drag.move, ecore_event_handler_del);
+   E_FREE_FUNC(extra->drag.up, ecore_event_handler_del);
+   E_FREE_FUNC(extra->drag.hint, evas_object_del);
+   E_FREE_FUNC(extra->drag.ic, evas_object_del);
+   if (extra->drag.drag)
+     {
+        extra->drag.drag = EINA_FALSE;
+        e_comp_ungrab_input(EINA_TRUE, EINA_FALSE);
+     }
    eina_stringshare_del(extra->orig.bordername);
 
    E_FREE(extra);
@@ -1680,8 +1701,8 @@ _client_drag_mouse_move(void *data, int event EINA_UNUSED, void *event_info)
 
         _client_remove_no_apply(ec);
 
-        extra->drag.drag = EINA_TRUE;
-        e_comp_grab_input(EINA_TRUE, EINA_FALSE);
+        if (e_comp_grab_input(EINA_TRUE, EINA_FALSE))
+          extra->drag.drag = EINA_TRUE;
 
         ec->hidden = EINA_TRUE;
         e_client_comp_hidden_set(ec, EINA_TRUE);
@@ -1705,7 +1726,7 @@ _client_drag_mouse_move(void *data, int event EINA_UNUSED, void *event_info)
         evas_object_layer_set(extra->drag.hint, E_LAYER_CLIENT_DRAG);
         evas_object_show(extra->drag.hint);
 
-        extra->drag.ic = e_client_icon_add(ec, evas_object_evas_get(e_comp->evas));
+        extra->drag.ic = e_client_icon_add(ec, e_comp->evas);
         edje_object_part_swallow(extra->drag.hint, "e.client.icon", extra->drag.ic);
         evas_object_show(extra->drag.ic);
      }
@@ -1793,6 +1814,8 @@ _client_move_begin(void *data EINA_UNUSED, E_Client *ec)
      }
 
    //listen for mouse moves when the move starts we are starting a drag
+   E_FREE_FUNC(extra->drag.move, ecore_event_handler_del);
+   E_FREE_FUNC(extra->drag.up, ecore_event_handler_del);
    evas_pointer_canvas_xy_get(e_comp->evas, &extra->drag.x, &extra->drag.y);
    extra->drag.move = ecore_event_handler_add(ECORE_EVENT_MOUSE_MOVE, _client_drag_mouse_move, ec);
    extra->drag.up = ecore_event_handler_add(ECORE_EVENT_MOUSE_BUTTON_UP, _client_drag_mouse_up, ec);
@@ -1908,8 +1931,11 @@ e_modapi_init(E_Module *m)
 
    ACTION_ADD(_G.act_swap_window, NULL, N_("Swap window"), "swap_window", NULL,
               NULL, 0);
-   _G.act_swap_window->func.go_mouse = _e_mod_action_swap_window_go_mouse;
-   _G.act_swap_window->func.end_mouse = _e_mod_action_swap_window_end_mouse;
+   if (_G.act_swap_window)
+     {
+        _G.act_swap_window->func.go_mouse = _e_mod_action_swap_window_go_mouse;
+        _G.act_swap_window->func.end_mouse = _e_mod_action_swap_window_end_mouse;
+     }
 
 #undef ACTION_ADD
 
@@ -1963,9 +1989,11 @@ e_modapi_init(E_Module *m)
    _G.client_menu_hook = e_int_client_menu_hook_add(_bd_hook, NULL);
 
    desk = get_current_desk();
-   _G.tinfo = _initialize_tinfo(desk);
-
-   _update_current_desk(get_current_desk());
+   if (desk)
+     {
+        _G.tinfo = _initialize_tinfo(desk);
+        _update_current_desk(desk);
+     }
 
    /* Add all the existing windows. */
    {
@@ -2028,9 +2056,13 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
    e_gadcon_provider_unregister(&_gc_class);
    started = EINA_FALSE;
+   E_FREE_FUNC(_G.apply_tree_job, ecore_job_del);
+   E_FREE_FUNC(_G.split_popup.timer, ecore_timer_del);
+   if (_G.split_popup.comp_obj)
+     _split_type_popup_timer_del_cb(NULL);
    _disable_all_tiling();
 
-   e_int_client_menu_hook_del(_G.client_menu_hook);
+   E_FREE_FUNC(_G.client_menu_hook, e_int_client_menu_hook_del);
 
    if (tiling_g.log_domain >= 0)
      {
@@ -2053,8 +2085,11 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    FREE_HANDLER(_G.handler_client_uniconify);
 
    FREE_HANDLER(_G.handler_desk_set);
+   FREE_HANDLER(_G.handler_compositor_resize);
+   FREE_HANDLER(_G.handler_desk_show);
 
    SAFE_FREE(_G.handler_client_resize_begin, e_client_hook_del);
+   SAFE_FREE(_G.handler_move_begin, e_client_hook_del);
    SAFE_FREE(_G.handler_client_add, e_client_hook_del);
 #undef FREE_HANDLER
 #undef SAFE_FREE
@@ -2079,18 +2114,26 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    e_configure_registry_item_del("windows/tiling");
    e_configure_registry_category_del("windows");
 
-   E_FREE(tiling_g.config);
+   if (tiling_g.config)
+     {
+        E_FREE_LIST(tiling_g.config->vdesks, free);
+        E_FREE(tiling_g.config);
+     }
    E_CONFIG_DD_FREE(_G.config_edd);
    E_CONFIG_DD_FREE(_G.vdesk_edd);
 
    tiling_g.module = NULL;
 
-   eina_hash_free(_G.info_hash);
-   _G.info_hash = NULL;
+   E_FREE_FUNC(_G.info_hash, eina_hash_free);
+   E_FREE_FUNC(_G.desk_type, eina_hash_free);
+   _G.current_split_type = NULL;
 
-   eina_hash_free_cb_set(_G.client_extras, _e_client_extra_unregister_callbacks);
-   eina_hash_free(_G.client_extras);
-   _G.client_extras = NULL;
+   if (_G.client_extras)
+     {
+        eina_hash_free_cb_set(_G.client_extras, _e_client_extra_unregister_callbacks);
+        eina_hash_free(_G.client_extras);
+        _G.client_extras = NULL;
+     }
 
    _G.tinfo = NULL;
 
