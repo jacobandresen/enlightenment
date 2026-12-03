@@ -1249,19 +1249,20 @@ _battery_update(int full, int time_left, int time_full, Eina_Bool have_battery, 
    battery_config->charging = charging;
 }
 
-static void
+static Eina_Bool
 _battery_history_file_reset(int fd)
 {
   int val;
 
-  ftruncate(fd, 0);
-  ftruncate(fd, sizeof(Battery_Hist));
-  lseek(fd, 0, SEEK_SET);
+  if (ftruncate(fd, 0) < 0) return EINA_FALSE;
+  if (ftruncate(fd, sizeof(Battery_Hist)) < 0) return EINA_FALSE;
+  if (lseek(fd, 0, SEEK_SET) < 0) return EINA_FALSE;
   val = BATTERY_HISTORY_MAGIC;
-  write(fd, &val, sizeof(val));
+  if (write(fd, &val, sizeof(val)) != sizeof(val)) return EINA_FALSE;
   val = BATTERY_HISTORY_VERSION;
-  write(fd, &val, sizeof(val));
+  if (write(fd, &val, sizeof(val)) != sizeof(val)) return EINA_FALSE;
   // rest is zero
+  return EINA_TRUE;
 }
 
 static void
@@ -1285,11 +1286,13 @@ _battery_history_load(Battery *bat)
   if (bat->hist) return;
   // XXX: some unique host id needed ?
   e_user_dir_concat_static(buf, "battery-history.dat");
-  fd = open(buf, O_RDWR | O_EXCL, S_IRUSR | S_IWUSR);
-  if (fd < 0) fd = open(buf, O_RDWR | O_EXCL | O_CREAT, S_IRUSR | S_IWUSR);
+  fd = open(buf, O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
   if (fd < 0) return;
   off = lseek(fd, 0, SEEK_END);
-  if (off != sizeof(Battery_Hist)) _battery_history_file_reset(fd);
+  if (off != sizeof(Battery_Hist))
+    {
+      if (!_battery_history_file_reset(fd)) goto end;
+    }
   _battery_history_file_map(bat, fd);
   if (!bat->hist) goto end;
   if ((bat->hist->magic != BATTERY_HISTORY_MAGIC) ||
@@ -1297,7 +1300,8 @@ _battery_history_load(Battery *bat)
       (bat->hist->history_pos >= BATTERY_HIST_MAX))
     {
       munmap(bat->hist, sizeof(Battery_Hist));
-      _battery_history_file_reset(fd);
+      bat->hist = NULL;
+      if (!_battery_history_file_reset(fd)) goto end;
       _battery_history_file_map(bat, fd);
       if (!bat->hist) goto end;
     }
