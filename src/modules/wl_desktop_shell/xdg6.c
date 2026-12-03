@@ -1504,7 +1504,7 @@ _e_xdg_shell_cb_unbind(struct wl_resource *resource)
      {
         E_Client *ec = wl_resource_get_user_data(res);
 
-        if (!e_object_is_del(E_OBJECT(ec)))
+        if ((ec) && (!e_object_is_del(E_OBJECT(ec))))
           _xdg6_client_destroy(ec, 0);
         v->surfaces = eina_list_remove_list(v->surfaces, l);
      }
