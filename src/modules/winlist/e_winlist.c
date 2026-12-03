@@ -19,6 +19,7 @@ struct _E_Winlist_Win
    unsigned char was_shaded E_BITFIELD;
 };
 
+static void      _cb_bgfg_signal_hide_done(void *data, Evas_Object *obj, const char *sig, const char *src);
 static void      _e_winlist_client_resize_cb(void *data, Evas_Object *obj, void *info);
 static void      _e_winlist_size_adjust(void);
 static Eina_Bool _e_winlist_client_add(E_Client *ec, E_Zone *zone, E_Desk *desk);
@@ -49,6 +50,7 @@ static Evas_Object *_icon_object = NULL;
 static Evas_Object *_win_object = NULL;
 static Evas_Object *_winlist_bg_object = NULL;
 static Evas_Object *_winlist_fg_object = NULL;
+static Eina_List *_hiding_bgfg = NULL;
 static Eina_List *_wins = NULL;
 static Eina_List *_win_selected = NULL;
 static E_Desk *_last_desk = NULL;
@@ -98,13 +100,21 @@ e_winlist_init(void)
 int
 e_winlist_shutdown(void)
 {
+   Evas_Object *o;
+
    e_winlist_hide();
+   EINA_LIST_FREE(_hiding_bgfg, o)
+     {
+        edje_object_signal_callback_del(o, "e,action,hide,done", "e", _cb_bgfg_signal_hide_done);
+        evas_object_del(o);
+     }
    return 1;
 }
 
 static void
 _cb_bgfg_signal_hide_done(void *data EINA_UNUSED, Evas_Object *obj, const char *sig EINA_UNUSED, const char *src EINA_UNUSED)
 {
+   _hiding_bgfg = eina_list_remove(_hiding_bgfg, obj);
    evas_object_del(obj);
 }
 
@@ -131,9 +141,11 @@ e_winlist_show(E_Zone *zone, E_Winlist_Filter filter)
         _input_window = ecore_x_window_input_new(e_comp->root, 0, 0, 1, 1);
         ecore_x_window_show(_input_window);
 //        mouse_grab = _input_window;
-        if (_activate_type == E_WINLIST_ACTIVATE_TYPE_MOUSE) mouse_grab = _input_window;
+        _mouse_grab = (_activate_type == E_WINLIST_ACTIVATE_TYPE_MOUSE);
+        if (_mouse_grab) mouse_grab = _input_window;
         if (!e_grabinput_get(mouse_grab, 0, _input_window))
           {
+             _mouse_grab = EINA_FALSE;
              ecore_x_window_free(_input_window);
              _input_window = 0;
              return 0;
@@ -344,15 +356,24 @@ e_winlist_hide(void)
    _win_object = NULL;
 
    if (_winlist_bg_object)
-     edje_object_signal_emit(_winlist_bg_object, "e,state,visible,off", "e");
+     {
+        _hiding_bgfg = eina_list_append(_hiding_bgfg, _winlist_bg_object);
+        edje_object_signal_emit(_winlist_bg_object, "e,state,visible,off", "e");
+     }
    evas_object_del(_winlist);
    if (_winlist_fg_object)
-     edje_object_signal_emit(_winlist_fg_object, "e,state,visible,off", "e");
+     {
+        _hiding_bgfg = eina_list_append(_hiding_bgfg, _winlist_fg_object);
+        edje_object_signal_emit(_winlist_fg_object, "e,state,visible,off", "e");
+     }
    e_client_focus_track_thaw();
    _winlist = NULL;
    _winlist_bg_object = NULL;
    _winlist_fg_object = NULL;
    _winlist_zone = NULL;
+   _last_client = NULL;
+   _last_desk = NULL;
+   _mouse_pressed = EINA_FALSE;
    _hold_count = 0;
    _hold_mod = 0;
    _activate_type = 0;
@@ -367,12 +388,13 @@ e_winlist_hide(void)
      {
         if (_input_window)
           {
-             e_grabinput_release(_input_window, _input_window);
+             e_grabinput_release(_mouse_grab ? _input_window : 0, _input_window);
              ecore_x_window_free(_input_window);
           }
+        _mouse_grab = EINA_FALSE;
      }
 #endif
-   if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
+   if (e_comp->comp_type != E_PIXMAP_TYPE_X)
      {
         e_comp_ungrab_input(_mouse_grab, EINA_TRUE);
         _mouse_grab = EINA_FALSE;
@@ -380,36 +402,39 @@ e_winlist_hide(void)
    _input_window = 0;
    if (ec)
      {
-        Eina_Bool set = !ec->lock_focus_out;
+        if (!e_object_is_del(E_OBJECT(ec)))
+          {
+             Eina_Bool set = !ec->lock_focus_out;
 
-        if ((ec->shaded) && (!ec->lock_user_shade))
-          e_client_unshade(ec, ec->shade_dir);
-        if (e_config->winlist_list_move_after_select)
-          {
-             e_client_zone_set(ec, e_zone_current_get());
-             e_client_desk_set(ec, e_desk_current_get(ec->zone));
-          }
-        else if (ec->desk)
-          {
-             if (!ec->sticky) e_desk_show(ec->desk);
-          }
-        if (!ec->lock_user_stacking)
-          {
-             evas_object_raise(ec->frame);
-             e_client_raise_latest_set(ec);
-          }
-        if (ec->iconic) e_client_uniconify(ec);
-        if (ec->shaded) e_client_unshade(ec, ec->shade_dir);
-        if ((e_config->focus_policy != E_FOCUS_CLICK) ||
-            (e_config->winlist_warp_at_end) ||
-            (e_config->winlist_warp_while_selecting))
-          {
-             set |= !e_client_pointer_warp_to_center_now(ec);
-          }
-        if (set)
-          {
-             evas_object_focus_set(ec->frame, 1);
-             e_client_focus_latest_set(ec);
+             if ((ec->shaded) && (!ec->lock_user_shade))
+               e_client_unshade(ec, ec->shade_dir);
+             if (e_config->winlist_list_move_after_select)
+               {
+                  e_client_zone_set(ec, e_zone_current_get());
+                  e_client_desk_set(ec, e_desk_current_get(ec->zone));
+               }
+             else if (ec->desk)
+               {
+                  if (!ec->sticky) e_desk_show(ec->desk);
+               }
+             if (!ec->lock_user_stacking)
+               {
+                  evas_object_raise(ec->frame);
+                  e_client_raise_latest_set(ec);
+               }
+             if (ec->iconic) e_client_uniconify(ec);
+             if (ec->shaded) e_client_unshade(ec, ec->shade_dir);
+             if ((e_config->focus_policy != E_FOCUS_CLICK) ||
+                 (e_config->winlist_warp_at_end) ||
+                 (e_config->winlist_warp_while_selecting))
+               {
+                  set |= !e_client_pointer_warp_to_center_now(ec);
+               }
+             if (set)
+               {
+                  evas_object_focus_set(ec->frame, 1);
+                  e_client_focus_latest_set(ec);
+               }
           }
         e_object_unref(E_OBJECT(ec));
      }

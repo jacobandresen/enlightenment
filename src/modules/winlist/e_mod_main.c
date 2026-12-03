@@ -78,12 +78,15 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    /* remove module-supplied action */
    if (_act_winlist)
      {
+        e_action_predef_name_del("Window : List", "Show");
         e_action_predef_name_del("Window : List", "Previous Window");
         e_action_predef_name_del("Window : List", "Next Window");
         e_action_predef_name_del("Window : List",
                                  "Previous window of same class");
         e_action_predef_name_del("Window : List",
                                  "Next window of same class");
+        e_action_predef_name_del("Window : List", "Previous window class");
+        e_action_predef_name_del("Window : List", "Next window class");
         e_action_predef_name_del("Window : List", "Window on the Left");
         e_action_predef_name_del("Window : List", "Window Down");
         e_action_predef_name_del("Window : List", "Window Up");
@@ -146,7 +149,7 @@ _e_mod_action_winlist_cb_helper(E_Object *obj, const char *params, int modifiers
    e_winlist_show(zone, filter);
    if      (direction ==   1) e_winlist_next();
    else if (direction ==  -1) e_winlist_prev();
-   else if (direction != -99) e_winlist_direction_select(zone, udlr);
+   else if (udlr != -1) e_winlist_direction_select(zone, udlr);
    if ((obj) && (obj->type == E_CLIENT_TYPE))
      e_client_next_mouse_action_ignore((void *)obj);
    return EINA_TRUE;
