@@ -45,6 +45,7 @@ _mime_types_free(E_Comp_Wl_Data_Source *source)
    while (eina_array_count(source->mime_types))
      eina_stringshare_del(eina_array_pop(source->mime_types));
    eina_array_free(source->mime_types);
+   source->mime_types = NULL;
 }
 
 static void
@@ -72,9 +73,12 @@ _e_comp_wl_data_offer_cb_receive(struct wl_client *client EINA_UNUSED, struct wl
    DBG("Data Offer Receive");
 
    if (!(offer = wl_resource_get_user_data(resource)))
-     return;
+     {
+        close(fd);
+        return;
+     }
 
-   if (offer->source)
+   if ((offer->source) && (offer->source->send))
      offer->source->send(offer->source, mime_type, fd);
    else
      close(fd);
@@ -91,19 +95,20 @@ _e_comp_wl_data_offer_cb_destroy(struct wl_client *client EINA_UNUSED, struct wl
 static void
 data_source_notify_finish(E_Comp_Wl_Data_Source *source)
 {
-   if (!source->actions_set)
+   if ((!source) || (!source->actions_set))
      return;
 
-   if (source->offer->in_ask &&
-       wl_resource_get_version(source->resource) >=
-       WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+   if ((source->resource) && (source->offer) && (source->offer->in_ask) &&
+       (wl_resource_get_version(source->resource) >=
+        WL_DATA_SOURCE_ACTION_SINCE_VERSION))
      {
         wl_data_source_send_action(source->resource,
                                    source->current_dnd_action);
      }
 
-   if (wl_resource_get_version(source->resource) >=
-       WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION)
+   if ((source->resource) &&
+       (wl_resource_get_version(source->resource) >=
+        WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION))
      {
         wl_data_source_send_dnd_finished(source->resource);
      }
@@ -128,8 +133,9 @@ data_offer_choose_action(E_Comp_Wl_Data_Offer *offer)
         offer_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
      }
 
-   if (wl_resource_get_version(offer->source->resource) >=
-       WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+   if ((offer->source->resource) &&
+       (wl_resource_get_version(offer->source->resource) >=
+        WL_DATA_SOURCE_ACTION_SINCE_VERSION))
      source_actions = offer->source->dnd_actions;
    else
      source_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
@@ -169,8 +175,9 @@ data_offer_update_action(E_Comp_Wl_Data_Offer *offer)
    if (offer->in_ask)
      return;
 
-   if (wl_resource_get_version(offer->source->resource) >=
-       WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+   if ((offer->source->resource) &&
+       (wl_resource_get_version(offer->source->resource) >=
+        WL_DATA_SOURCE_ACTION_SINCE_VERSION))
      wl_data_source_send_action(offer->source->resource, action);
 
    if (wl_resource_get_version(offer->resource) >=
@@ -250,6 +257,7 @@ _e_comp_wl_data_offer_cb_resource_destroy(struct wl_resource *resource)
 {
    E_Comp_Wl_Data_Offer *offer = wl_resource_get_user_data(resource);
 
+   if (!offer) return;
    if (!offer->source)
      goto out;
 
@@ -290,6 +298,7 @@ _e_comp_wl_data_offer_cb_source_destroy(struct wl_listener *listener, void *data
    offer = container_of(listener, E_Comp_Wl_Data_Offer,
                         source_destroy_listener);
 
+   wl_list_remove(&offer->source_destroy_listener.link);
    offer->source = NULL;
 }
 
@@ -440,9 +449,15 @@ _e_comp_wl_data_source_cb_resource_destroy(struct wl_resource *resource)
 
    if (e_comp_wl->drag_source == source)
      {
-        //free the drag here
-        e_object_del(E_OBJECT(e_comp_wl->drag));
-        e_comp_wl->drag = NULL;
+        E_Drag *drag = e_comp_wl->drag;
+
+        e_comp_wl->drag_source = NULL;
+        if (drag)
+          {
+             e_object_del(E_OBJECT(drag));
+             if (e_comp_wl->drag == drag)
+               e_comp_wl->drag = NULL;
+          }
      }
 
    free(source);
@@ -494,9 +509,8 @@ _e_comp_wl_data_device_destroy_selection_data_source(struct wl_listener *listene
 
    if (focus)
      {
-        if (source->resource)
-          data_device_res =
-            e_comp_wl_data_find_for_client(wl_resource_get_client(source->resource));
+        data_device_res =
+          e_comp_wl_data_find_for_client(wl_resource_get_client(focus));
 
         if (data_device_res)
           wl_data_device_send_selection(data_device_res, NULL);
@@ -537,10 +551,13 @@ _e_comp_wl_data_device_data_offer_create(E_Comp_Wl_Data_Source *source, struct w
 
    wl_data_device_send_data_offer(data_device, offer->resource);
 
-   it = eina_array_iterator_new(source->mime_types);
-   EINA_ITERATOR_FOREACH(it, t)
-     wl_data_offer_send_offer(offer->resource, t);
-   eina_iterator_free(it);
+   if (source->mime_types)
+     {
+        it = eina_array_iterator_new(source->mime_types);
+        EINA_ITERATOR_FOREACH(it, t)
+          wl_data_offer_send_offer(offer->resource, t);
+        eina_iterator_free(it);
+     }
 
    return offer->resource;
 }
@@ -616,22 +633,33 @@ _e_comp_wl_data_device_drag_finished(E_Drag *drag, int dropped)
    E_Comp_Wl_Data_Source *data_source = e_comp_wl->drag_source;
 
    o = edje_object_part_swallow_get(drag->comp_object, "e.swallow.content");
-   if (eina_streq(evas_object_type_get(o), "e_comp_object"))
-     edje_object_part_unswallow(drag->comp_object, o);
-   else
+   if (o)
      {
-        z = o;
-        o = e_zoomap_child_get(z);
-        e_zoomap_child_set(z, NULL);
+        if (eina_streq(evas_object_type_get(o), "e_comp_object"))
+          edje_object_part_unswallow(drag->comp_object, o);
+        else
+          {
+             z = o;
+             o = e_zoomap_child_get(z);
+             e_zoomap_child_set(z, NULL);
+          }
+        if (o)
+          {
+             evas_object_hide(o);
+             evas_object_pass_events_set(o, 1);
+          }
      }
-   evas_object_hide(o);
-   evas_object_pass_events_set(o, 1);
    if (e_comp_wl->drag != drag) return;
    e_comp_wl->drag = NULL;
    e_comp_wl->drag_client = NULL;
    if (data_source) _e_comp_wl_data_source_toplevel_release(data_source);
    e_screensaver_inhibit_toggle(0);
-   if (dropped) return;
+   if (dropped)
+     {
+        e_comp_wl->selection.target = NULL;
+        e_comp_wl->drag_source = NULL;
+        return;
+     }
 #ifndef HAVE_WAYLAND_ONLY
    if (e_comp_wl->selection.target && e_client_has_xwindow(e_comp_wl->selection.target))
      {
@@ -640,6 +668,8 @@ _e_comp_wl_data_device_drag_finished(E_Drag *drag, int dropped)
                                       ECORE_X_EVENT_MASK_NONE,
                                       e_comp->cm_selection, 0,
                                       ecore_x_current_time_get(), 0, 0);
+        e_comp_wl->selection.target = NULL;
+        e_comp_wl->drag_source = NULL;
         return;
      }
 #endif
@@ -648,18 +678,21 @@ _e_comp_wl_data_device_drag_finished(E_Drag *drag, int dropped)
        (e_comp_wl->selection.target->comp_data) &&
        (e_comp_wl->selection.target->comp_data->surface))
      res = e_comp_wl_data_find_for_client(wl_resource_get_client(e_comp_wl->selection.target->comp_data->surface));
-   if (res && data_source->accepted && data_source->current_dnd_action)
+   if (res && data_source && data_source->accepted && data_source->current_dnd_action)
      {
         wl_data_device_send_drop(res);
-        if (wl_resource_get_version(data_source->resource) >=
-            WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION)
+        if ((data_source->resource) &&
+            (wl_resource_get_version(data_source->resource) >=
+             WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION))
           wl_data_source_send_dnd_drop_performed(data_source->resource);
 
-        data_source->offer->in_ask = data_source->current_dnd_action ==
-          WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+        if (data_source->offer)
+          data_source->offer->in_ask = data_source->current_dnd_action ==
+            WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
      }
-   else if (wl_resource_get_version(data_source->resource) >=
-                 WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION)
+   else if ((data_source) && (data_source->resource) &&
+            (wl_resource_get_version(data_source->resource) >=
+             WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION))
      wl_data_source_send_cancelled(data_source->resource);
    if (res) wl_data_device_send_leave(res);
 #ifndef HAVE_WAYLAND_ONLY
@@ -681,6 +714,7 @@ _e_comp_wl_data_device_drag_key(E_Drag *drag EINA_UNUSED, Ecore_Event_Key *ev)
    const Evas_Modifier *m;
    E_Comp_Wl_Data_Source *drag_source = e_comp_wl->drag_source;
 
+   if (!drag_source) return;
    m = evas_key_modifier_get(e_comp->evas);
    if (evas_key_modifier_is_set(m, "Shift"))
      compositor_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
@@ -695,7 +729,7 @@ _e_comp_wl_data_device_drag_key(E_Drag *drag EINA_UNUSED, Ecore_Event_Key *ev)
 static void
 _e_comp_wl_data_device_cb_drag_start(struct wl_client *client, struct wl_resource *resource EINA_UNUSED, struct wl_resource *source_resource, struct wl_resource *origin_resource, struct wl_resource *icon_resource, uint32_t serial)
 {
-   E_Comp_Wl_Data_Source *source;
+   E_Comp_Wl_Data_Source *source = NULL;
    Eina_List *l;
    struct wl_resource *res;
    E_Client *ec = NULL;
@@ -706,45 +740,64 @@ _e_comp_wl_data_device_cb_drag_start(struct wl_client *client, struct wl_resourc
    if ((e_comp_wl->kbd.focus) && (e_comp_wl->kbd.focus != origin_resource))
      return;
 
-   if (!(source = wl_resource_get_user_data(source_resource))) return;
+   if (source_resource)
+     {
+        if (!(source = wl_resource_get_user_data(source_resource))) return;
+     }
+   if (e_comp_wl->drag)
+     e_object_del(E_OBJECT(e_comp_wl->drag));
    e_comp_wl->drag_source = source;
 
    if (icon_resource)
      {
         DBG("\tHave Icon Resource: %p", icon_resource);
         ec = wl_resource_get_user_data(icon_resource);
-        if (!ec->re_manage)
+        if ((ec) && (ec->comp_data))
           {
-             ec->re_manage = 1;
+             if (!ec->re_manage)
+               {
+                  ec->re_manage = 1;
 
-             ec->lock_focus_out = ec->override = 1;
-             ec->icccm.title = eina_stringshare_add("noshadow");
-             ec->layer = E_LAYER_CLIENT_DRAG;
-             evas_object_layer_set(ec->frame, E_LAYER_CLIENT_DRAG);
-             e_client_focus_stack_set(eina_list_remove(e_client_focus_stack_get(), ec));
-             EC_CHANGED(ec);
-             e_comp_wl->drag_client = ec;
+                  ec->lock_focus_out = ec->override = 1;
+                  eina_stringshare_replace(&ec->icccm.title, "noshadow");
+                  ec->layer = E_LAYER_CLIENT_DRAG;
+                  evas_object_layer_set(ec->frame, E_LAYER_CLIENT_DRAG);
+                  e_client_focus_stack_set(eina_list_remove(e_client_focus_stack_get(), ec));
+                  EC_CHANGED(ec);
+                  e_comp_wl->drag_client = ec;
+               }
+             if (ec->comp_data->pending.input)
+               eina_tiler_clear(ec->comp_data->pending.input);
+             else
+               {
+                  ec->comp_data->pending.input = eina_tiler_new(65535, 65535);
+                  eina_tiler_tile_size_set(ec->comp_data->pending.input, 1, 1);
+               }
           }
-        if (ec->comp_data->pending.input)
-          eina_tiler_clear(ec->comp_data->pending.input);
         else
-          {
-             ec->comp_data->pending.input = eina_tiler_new(65535, 65535);
-             eina_tiler_tile_size_set(ec->comp_data->pending.input, 1, 1);
-          }
+          ec = NULL;
      }
 
-   EINA_LIST_FOREACH(e_comp_wl->ptr.resources, l, res)
+   if (origin_resource)
      {
-        if (!e_comp_wl_input_pointer_check(res)) continue;
-        if (wl_resource_get_client(res) != client) continue;
-        wl_pointer_send_leave(res, serial, e_comp_wl->kbd.focus);
-        e_comp_wl_pointer_frame_send(res);
+        EINA_LIST_FOREACH(e_comp_wl->ptr.resources, l, res)
+          {
+             if (!e_comp_wl_input_pointer_check(res)) continue;
+             if (wl_resource_get_client(res) != client) continue;
+             wl_pointer_send_leave(res, serial, origin_resource);
+             e_comp_wl_pointer_frame_send(res);
+          }
      }
 
    evas_pointer_canvas_xy_get(e_comp->evas, &x, &y);
    e_comp_wl->drag = e_drag_new(x, y, NULL, 0, NULL, 0, NULL,
                                 _e_comp_wl_data_device_drag_finished);
+   if (!e_comp_wl->drag)
+     {
+        e_comp_wl->drag_source = NULL;
+        e_comp_wl->drag_client = NULL;
+        return;
+     }
    e_drag_key_down_cb_set(e_comp_wl->drag, _e_comp_wl_data_device_drag_key);
    e_drag_key_up_cb_set(e_comp_wl->drag, _e_comp_wl_data_device_drag_key);
    e_comp_wl->drag->button_mask =
@@ -754,7 +807,8 @@ _e_comp_wl_data_device_cb_drag_start(struct wl_client *client, struct wl_resourc
    e_drag_start(e_comp_wl->drag, x, y);
    evas_object_event_callback_add(e_comp_wl->drag->comp_object, EVAS_CALLBACK_MOVE,
                                   _e_comp_wl_data_device_cb_drag_move, NULL);
-   _e_comp_wl_data_source_toplevel_carry(source);
+   if (source)
+     _e_comp_wl_data_source_toplevel_carry(source);
 #ifndef HAVE_WAYLAND_ONLY
    if (e_comp_util_has_xwayland())
      {
@@ -773,24 +827,26 @@ _e_comp_wl_data_device_cb_drag_start(struct wl_client *client, struct wl_resourc
 static void
 _e_comp_wl_data_device_cb_selection_set(struct wl_client *client EINA_UNUSED, struct wl_resource *resource EINA_UNUSED, struct wl_resource *source_resource, uint32_t serial)
 {
-   E_Comp_Wl_Data_Source *source;
+   E_Comp_Wl_Data_Source *source = NULL;
 
    DBG("Data Device Selection Set");
-   if (!source_resource) return;
-   if (!(source = wl_resource_get_user_data(source_resource))) return;
-   if (source->actions_set)
+   if (source_resource)
      {
-        wl_resource_post_error(source_resource,
-                               WL_DATA_SOURCE_ERROR_INVALID_SOURCE,
-                               "cannot set drag-and-drop source as selection");
-        return;
-     }
-   if (source->dnd_only)
-     {
-        wl_resource_post_error(source_resource,
-                               WL_DATA_SOURCE_ERROR_INVALID_SOURCE,
-                               "cannot set the source of an xdg_toplevel_drag as selection");
-        return;
+        if (!(source = wl_resource_get_user_data(source_resource))) return;
+        if (source->actions_set)
+          {
+             wl_resource_post_error(source_resource,
+                                    WL_DATA_SOURCE_ERROR_INVALID_SOURCE,
+                                    "cannot set drag-and-drop source as selection");
+             return;
+          }
+        if (source->dnd_only)
+          {
+             wl_resource_post_error(source_resource,
+                                    WL_DATA_SOURCE_ERROR_INVALID_SOURCE,
+                                    "cannot set the source of an xdg_toplevel_drag as selection");
+             return;
+          }
      }
 
    _e_comp_wl_data_device_selection_set(e_comp->wl_comp_data, source, serial);
@@ -885,7 +941,7 @@ _e_comp_wl_clipboard_offer_load(void *data, Ecore_Fd_Handler *handler)
    E_Comp_Wl_Clipboard_Offer *offer;
    char *p;
    size_t size;
-   int len;
+   ssize_t len;
    int fd;
 
    if (!(offer = (E_Comp_Wl_Clipboard_Offer *)data))
@@ -897,13 +953,15 @@ _e_comp_wl_clipboard_offer_load(void *data, Ecore_Fd_Handler *handler)
    p = (char *)offer->source->contents.data;
    len = write(fd, p + offer->offset, size - offer->offset);
    if (len > 0) offer->offset += len;
+   else if ((len < 0) && ((errno == EINTR) || (errno == EAGAIN)))
+     return ECORE_CALLBACK_RENEW;
 
    if ((offer->offset == size) || (len <= 0))
      {
         close(fd);
-        ecore_main_fd_handler_del(handler);
         e_comp_wl_clipboard_source_unref(offer->source);
         free(offer);
+        return ECORE_CALLBACK_CANCEL;
      }
 
    return ECORE_CALLBACK_RENEW;
@@ -915,6 +973,11 @@ _e_comp_wl_clipboard_offer_create(E_Comp_Wl_Clipboard_Source *source, int fd)
    E_Comp_Wl_Clipboard_Offer *offer;
 
    offer = E_NEW(E_Comp_Wl_Clipboard_Offer, 1);
+   if (!offer)
+     {
+        close(fd);
+        return;
+     }
 
    offer->offset = 0;
    offer->source = source;
@@ -923,25 +986,45 @@ _e_comp_wl_clipboard_offer_create(E_Comp_Wl_Clipboard_Source *source, int fd)
      ecore_main_fd_handler_add(fd, ECORE_FD_WRITE,
                                _e_comp_wl_clipboard_offer_load, offer,
                                NULL, NULL);
+   if (!offer->fd_handler)
+     {
+        close(fd);
+        e_comp_wl_clipboard_source_unref(source);
+        free(offer);
+     }
 }
 
+#define CLIPBOARD_MAX_SIZE (64 * 1024 * 1024)
+
 static Eina_Bool
-_e_comp_wl_clipboard_source_save(void *data EINA_UNUSED, Ecore_Fd_Handler *handler)
+_e_comp_wl_clipboard_source_save(void *data EINA_UNUSED, Ecore_Fd_Handler *handler EINA_UNUSED)
 {
    E_Comp_Wl_Clipboard_Source *source;
    char *p;
-   int len, size;
+   ssize_t len;
+   size_t size;
 
    if (!(source = (E_Comp_Wl_Clipboard_Source *)e_comp_wl->clipboard.source))
      return ECORE_CALLBACK_CANCEL;
+
+   if (source->contents.size >= CLIPBOARD_MAX_SIZE)
+     {
+        source->fd_handler = NULL;
+        close(source->fd);
+        source->fd = -1;
+        e_comp_wl_clipboard_source_unref(source);
+        return ECORE_CALLBACK_CANCEL;
+     }
 
    /* extend contents buffer */
    if ((source->contents.alloc - source->contents.size) < CLIPBOARD_CHUNK)
      {
         if (!wl_array_add(&source->contents, CLIPBOARD_CHUNK))
           {
+             source->fd_handler = NULL;
+             close(source->fd);
+             source->fd = -1;
              e_comp_wl_clipboard_source_unref(source);
-             e_comp_wl->clipboard.source = NULL;
              return ECORE_CALLBACK_CANCEL;
           }
         source->contents.size -= CLIPBOARD_CHUNK;
@@ -953,17 +1036,20 @@ _e_comp_wl_clipboard_source_save(void *data EINA_UNUSED, Ecore_Fd_Handler *handl
 
    if (len == 0)
      {
-        ecore_main_fd_handler_del(handler);
         close(source->fd);
         source->fd = -1;
         source->fd_handler = NULL;
+        return ECORE_CALLBACK_CANCEL;
      }
    else if (len < 0)
      {
         if ((errno == EINTR) || (errno == EAGAIN))
           return ECORE_CALLBACK_RENEW;
+        source->fd_handler = NULL;
+        close(source->fd);
+        source->fd = -1;
         e_comp_wl_clipboard_source_unref(source);
-        e_comp_wl->clipboard.source = NULL;
+        return ECORE_CALLBACK_CANCEL;
      }
    else
      {
@@ -1035,7 +1121,7 @@ _e_comp_wl_clipboard_selection_set(struct wl_listener *listener EINA_UNUSED, voi
    mime_type = eina_array_data_get(sel_source->mime_types, 0);
    if (!mime_type) return;
 
-   if (pipe2(p, O_CLOEXEC) == -1)
+   if (pipe2(p, O_CLOEXEC | O_NONBLOCK) == -1)
      return;
 
    sel_source->send(sel_source, mime_type, p[1]);
@@ -1101,20 +1187,26 @@ e_comp_wl_data_device_send_enter(E_Client *ec)
         d2 = d3 = d4 = 0;
         source = e_comp_wl->drag_source;
 
-        if ((source->mime_types) && (eina_array_count(source->mime_types) > 3))
+        if ((source) && (source->mime_types) && (eina_array_count(source->mime_types) > 3))
           {
-             const char *type, *types[eina_array_count(source->mime_types)];
-             int i = 0;
-             Eina_Iterator *it;
+             unsigned int count = eina_array_count(source->mime_types);
+             const char *type, **types = malloc(count * sizeof(*types));
 
-             d1 |= 0x1UL;
-             it = eina_array_iterator_new(source->mime_types);
-             EINA_ITERATOR_FOREACH(it, type)
-               types[i++] = type;
-             eina_iterator_free(it);
-             ecore_x_dnd_types_set(e_comp->cm_selection, types, i);
+             if (types)
+               {
+                  int i = 0;
+                  Eina_Iterator *it;
+
+                  d1 |= 0x1UL;
+                  it = eina_array_iterator_new(source->mime_types);
+                  EINA_ITERATOR_FOREACH(it, type)
+                    types[i++] = type;
+                  eina_iterator_free(it);
+                  ecore_x_dnd_types_set(e_comp->cm_selection, types, i);
+                  free(types);
+               }
           }
-        else if (source->mime_types)
+        else if ((source) && (source->mime_types))
           {
              if (eina_array_count(source->mime_types))
                d2 = ecore_x_atom_get(eina_array_data_get(source->mime_types, 0));
@@ -1223,7 +1315,7 @@ _e_comp_wl_primary_selection_offer_cb_receive(struct wl_client *client, struct w
 
    /* An offer stops being valid when its client loses the focus, and a
     * client in the background must not read what the user selects next. */
-   if ((offer->source) &&
+   if ((offer) && (offer->source) && (offer->source->send) &&
        (offer->source == e_comp_wl->primary_selection.source) &&
        (client == _e_comp_wl_primary_selection_focus_client_get()))
      offer->source->send(offer->source, mime_type, fd);
@@ -1515,6 +1607,7 @@ e_comp_wl_data_device_keyboard_focus_set(void)
         return;
      }
    focused = wl_resource_get_user_data(focus);
+   if (!focused) return;
    source = (E_Comp_Wl_Data_Source *)e_comp_wl->selection.data_source;
 
 #ifndef HAVE_WAYLAND_ONLY
@@ -1585,6 +1678,8 @@ e_comp_wl_data_manager_shutdown(void)
    /* if (e_comp_wl->mgr.global) wl_global_destroy(e_comp_wl->mgr.global); */
 
    wl_list_remove(&e_comp_wl->clipboard.listener.link);
+   if (e_comp_wl->clipboard.source)
+     e_comp_wl_clipboard_source_unref((E_Comp_Wl_Clipboard_Source *)e_comp_wl->clipboard.source);
    E_FREE_FUNC(e_comp_wl->mgr.data_resources, eina_hash_free);
    e_comp_wl->primary_selection.devices =
      eina_list_free(e_comp_wl->primary_selection.devices);
@@ -1661,9 +1756,9 @@ e_comp_wl_clipboard_source_create(const char *mime_type, uint32_t serial, int fd
    if (fd >= 0)
      {
         source->fd_handler =
-          ecore_main_fd_handler_file_add(fd, ECORE_FD_READ | ECORE_FD_ERROR,
-                                         _e_comp_wl_clipboard_source_save,
-                                         e_comp->wl_comp_data, NULL, NULL);
+          ecore_main_fd_handler_add(fd, ECORE_FD_READ | ECORE_FD_ERROR,
+                                    _e_comp_wl_clipboard_source_save,
+                                    e_comp->wl_comp_data, NULL, NULL);
         if (!source->fd_handler)
           {
              _mime_types_free(&source->data_source);
