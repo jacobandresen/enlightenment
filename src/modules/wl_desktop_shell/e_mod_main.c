@@ -140,18 +140,24 @@ e_shell_data_new(unsigned int version)
    return shd;
 }
 
+static Ecore_Job *startup_job;
+static Ecore_Event_Handler *xwl_startup_handler;
+
 static Eina_Bool
-desktop_xwayland_startup()
+desktop_xwayland_startup(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
+   xwl_startup_handler = NULL;
    e_startup();
-   return ECORE_CALLBACK_RENEW;
+   return ECORE_CALLBACK_CANCEL;
 }
 
 static void
-desktop_startup()
+desktop_startup(void *data EINA_UNUSED)
 {
+   startup_job = NULL;
    if (e_module_find("xwayland"))
-     ecore_event_handler_add(E_EVENT_COMPOSITOR_XWAYLAND_INIT, desktop_xwayland_startup, NULL);
+     xwl_startup_handler =
+       ecore_event_handler_add(E_EVENT_COMPOSITOR_XWAYLAND_INIT, desktop_xwayland_startup, NULL);
    else
      e_startup();
 }
@@ -183,7 +189,7 @@ e_modapi_init(E_Module *m)
         return NULL;
      }
 #endif
-   ecore_job_add(desktop_startup, NULL);
+   startup_job = ecore_job_add(desktop_startup, NULL);
 
    shell_resources = eina_hash_pointer_new(NULL);
    xdg_shell_resources = eina_hash_pointer_new(NULL);
@@ -194,10 +200,12 @@ e_modapi_init(E_Module *m)
 E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
+   E_FREE_FUNC(startup_job, ecore_job_del);
+   E_FREE_FUNC(xwl_startup_handler, ecore_event_handler_del);
    e_input_panel_shutdown();
    e_xdg_shell_shutdown();
-   eina_hash_free(shell_resources);
-   eina_hash_free(xdg_shell_resources);
+   E_FREE_FUNC(shell_resources, eina_hash_free);
+   E_FREE_FUNC(xdg_shell_resources, eina_hash_free);
    E_FREE_LIST(hooks, e_client_hook_del);
    return 1;
 }
