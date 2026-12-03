@@ -2018,7 +2018,7 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
              if ((ec->comp_data->shell.surface) && (ec->comp_data->shell.unmap))
                ec->comp_data->shell.unmap(ec->comp_data->shell.surface);
              else if (ec->comp_data->cursor || e_client_has_xwindow(ec) || ec->internal_elm_win ||
-                      (ec->comp_data->sub.data && ec->comp_data->sub.data->parent->comp_data->mapped) ||
+                      ec->comp_data->sub.data ||
                       (ec == e_comp_wl->drag_client))
                {
                   ec->visible = EINA_FALSE;
@@ -2042,7 +2042,9 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
              if ((ec->comp_data->shell.surface) && (ec->comp_data->shell.map))
                ec->comp_data->shell.map(ec->comp_data->shell.surface);
              else if ((ec == e_comp->pointer->client.ec) || e_client_has_xwindow(ec) || ec->internal_elm_win ||
-                      (ec->comp_data->sub.data && ec->comp_data->sub.data->parent->comp_data->mapped) ||
+                      (ec->comp_data->sub.data && ec->comp_data->sub.data->parent &&
+                       ec->comp_data->sub.data->parent->comp_data &&
+                       ec->comp_data->sub.data->parent->comp_data->mapped) ||
                       (ec == e_comp_wl->drag_client))
                {
                   ec->visible = EINA_TRUE;
@@ -2761,6 +2763,7 @@ _e_comp_wl_compositor_cb_region_create(struct wl_client *client, struct wl_resou
    if (!(res = wl_resource_create(client, &wl_region_interface, 1, id)))
      {
         ERR("\tFailed to create region resource");
+        eina_tiler_free(tiler);
         wl_resource_post_no_memory(resource);
         return;
      }
@@ -2805,7 +2808,7 @@ _e_comp_wl_subsurface_destroy(struct wl_resource *resource)
 
    if (!(sdata = ec->comp_data->sub.data)) return;
 
-   if (sdata->parent)
+   if (sdata->parent && sdata->parent->comp_data)
      {
         /* remove this client from parents sub list */
         sdata->parent->comp_data->sub.list =
@@ -2829,7 +2832,7 @@ _e_comp_wl_subsurface_synchronized_get(E_Comp_Wl_Subsurf_Data *sdata)
    while (sdata)
      {
         if (sdata->synchronized) return EINA_TRUE;
-        if (!sdata->parent) return EINA_FALSE;
+        if (!sdata->parent || !sdata->parent->comp_data) return EINA_FALSE;
         sdata = sdata->parent->comp_data->sub.data;
      }
 
@@ -2862,28 +2865,32 @@ _e_comp_wl_subsurface_commit_to_cache(E_Client *ec)
    if (cdata->pending.new_attach)
      {
         sdata->cached.new_attach = EINA_TRUE;
+        sdata->cached.sx = cdata->pending.sx;
+        sdata->cached.sy = cdata->pending.sy;
         _e_comp_wl_surface_state_buffer_set(&sdata->cached,
                                             cdata->pending.buffer);
         e_pixmap_resource_set(ec->pixmap, cdata->pending.buffer);
         e_pixmap_dirty(ec->pixmap);
         e_pixmap_refresh(ec->pixmap);
+        _e_comp_wl_surface_state_buffer_set(&cdata->pending, NULL);
+        cdata->pending.sx = 0;
+        cdata->pending.sy = 0;
+        cdata->pending.new_attach = EINA_FALSE;
      }
 
-   sdata->cached.sx = cdata->pending.sx;
-   sdata->cached.sy = cdata->pending.sy;
-   /* sdata->cached.buffer = cdata->pending.buffer; */
-   sdata->cached.new_attach = cdata->pending.new_attach;
+   if (cdata->pending.opaque)
+     {
+        if (sdata->cached.opaque) eina_tiler_free(sdata->cached.opaque);
+        sdata->cached.opaque = cdata->pending.opaque;
+        cdata->pending.opaque = NULL;
+     }
 
-   /* _e_comp_wl_surface_state_buffer_set(&cdata->pending, NULL); */
-   /* cdata->pending.sx = 0; */
-   /* cdata->pending.sy = 0; */
-   /* cdata->pending.new_attach = EINA_FALSE; */
-
-   sdata->cached.opaque = cdata->pending.opaque;
-   cdata->pending.opaque = NULL;
-
-   sdata->cached.input = cdata->pending.input;
-   cdata->pending.input = NULL;
+   if (cdata->pending.input)
+     {
+        if (sdata->cached.input) eina_tiler_free(sdata->cached.input);
+        sdata->cached.input = cdata->pending.input;
+        cdata->pending.input = NULL;
+     }
 
    sdata->cached.frames = eina_list_merge(sdata->cached.frames,
                                           cdata->pending.frames);
@@ -3014,15 +3021,19 @@ _e_comp_wl_subsurface_cb_place_above(struct wl_client *client EINA_UNUSED, struc
    /* try to get the client from resource data */
    if (!(ec = wl_resource_get_user_data(resource))) return;
 
-   if (!ec->comp_data->sub.data) return;
+   if ((!ec->comp_data) || (!ec->comp_data->sub.data)) return;
 
    /* try to get the client from the sibling resource */
    if (!(ecs = wl_resource_get_user_data(sibling_resource))) return;
+   if (ecs == ec) return;
 
-   if (!(parent = ec->comp_data->sub.data->parent)) return;
+   if (!(parent = ec->comp_data->sub.data->parent) || (!parent->comp_data)) return;
 
    /* The reference may be a sibling or the parent itself. */
-   if ((ecs != parent) && (!ecs->comp_data->sub.data)) return;
+   if ((ecs != parent) &&
+       ((!ecs->comp_data) || (!ecs->comp_data->sub.data) ||
+        (ecs->comp_data->sub.data->parent != parent)))
+     return;
 
    parent->comp_data->sub.list =
      eina_list_remove(parent->comp_data->sub.list, ec);
@@ -3048,17 +3059,20 @@ _e_comp_wl_subsurface_cb_place_below(struct wl_client *client EINA_UNUSED, struc
    /* try to get the client from resource data */
    if (!(ec = wl_resource_get_user_data(resource))) return;
 
-   if (!ec->comp_data->sub.data) return;
+   if ((!ec->comp_data) || (!ec->comp_data->sub.data)) return;
 
    /* try to get the client from the sibling resource */
    if (!(ecs = wl_resource_get_user_data(sibling_resource))) return;
+   if (ecs == ec) return;
 
-   if (!(parent = ec->comp_data->sub.data->parent)) return;
+   if (!(parent = ec->comp_data->sub.data->parent) || (!parent->comp_data)) return;
 
    /* Legal, but sub.list cannot express "below the parent" yet. */
    if (ecs == parent) return;
 
-   if (!ecs->comp_data->sub.data) return;
+   if ((!ecs->comp_data) || (!ecs->comp_data->sub.data) ||
+       (ecs->comp_data->sub.data->parent != parent))
+     return;
 
    parent->comp_data->sub.list =
      eina_list_remove(parent->comp_data->sub.list, ec);
