@@ -99,9 +99,9 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    E_FREE_FUNC(_xkb.evh, ecore_event_handler_del);
    if (_xkb.cfd) e_object_del(E_OBJECT(_xkb.cfd));
    _xkb.cfd = NULL;
-   _xkb.module = NULL;
    E_FREE_FUNC(xkb_change_handle, ecore_event_handler_del);
    e_gadcon_provider_unregister(&_gc_class);
+   _xkb.module = NULL;
 
    return 1;
 }
@@ -232,6 +232,7 @@ _gc_shutdown(E_Gadcon_Client *gcc)
    if (inst->lmenu)
      {
         e_menu_post_deactivate_callback_set(inst->lmenu, NULL, NULL);
+        e_gadcon_locked_set(inst->gcc->gadcon, 0);
         e_object_del(E_OBJECT(inst->lmenu));
         inst->lmenu = NULL;
      }

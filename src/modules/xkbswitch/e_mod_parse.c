@@ -146,9 +146,16 @@ parse_rules(void)
              /* get rid of initial 2 spaces here */
              p = buf + 2;
              tmp = strdup(p);
+             if (!tmp) continue;
+             n = strtok(tmp, " ");
+             if (!n)
+               {
+                  free(tmp);
+                  continue;
+               }
 
              model = E_NEW(E_XKB_Model, 1);
-             model->name = eina_stringshare_add(strtok(tmp, " "));
+             model->name = eina_stringshare_add(n);
 
              free(tmp);
 
@@ -183,9 +190,16 @@ parse_rules(void)
 
              p = buf + 2;
              tmp = strdup(p);
+             if (!tmp) continue;
+             n = strtok(tmp, " ");
+             if (!n)
+               {
+                  free(tmp);
+                  continue;
+               }
 
              layout = E_NEW(E_XKB_Layout, 1);
-             layout->name = eina_stringshare_add(strtok(tmp, " "));
+             layout->name = eina_stringshare_add(n);
 
              free(tmp);
 
@@ -225,23 +239,38 @@ parse_rules(void)
 
              p = buf + 2;
              tmp = strdup(p);
+             if (!tmp) continue;
 
-             variant = E_NEW(E_XKB_Variant, 1);
-             variant->name = eina_stringshare_add(strtok(tmp, " "));
-
+             n = strtok(tmp, " ");
              tok = strtok(NULL, " ");
+             if ((!n) || (!tok))
+               {
+                  free(tmp);
+                  continue;
+               }
+
              c = strchr(tok, ':');
              if (c)
                *c = '\0';
 
              layout = eina_list_search_unsorted(layouts, layout_sort_by_name_cb, tok);
+             if (!layout)
+               {
+                  free(tmp);
+                  continue;
+               }
+
+             variant = E_NEW(E_XKB_Variant, 1);
+             variant->name = eina_stringshare_add(n);
              layout->variants = eina_list_append(layout->variants, variant);
 
              p += strlen(variant->name);
              while (p[0] == ' ')
                ++p;
              p += strlen(tok);
-             p += 2;
+             if (p[0] == ':') p++;
+             while (p[0] == ' ')
+               ++p;
 
              free(tmp);
 
@@ -270,7 +299,13 @@ parse_rules(void)
 
              p = buf + 2;
              tmp = strdup(p);
+             if (!tmp) continue;
              name = strtok(tmp, " ");
+             if (!name)
+               {
+                  free(tmp);
+                  continue;
+               }
 
              p += strlen(name);
              while (p[0] == ' ')
@@ -367,6 +402,7 @@ clear_rules(void)
    EINA_LIST_FREE(optesperanto, o) _free_option(o);
    EINA_LIST_FREE(optsolaris, o) _free_option(o);
    EINA_LIST_FREE(optterminate, o) _free_option(o);
+   EINA_LIST_FREE(optmisc, o) _free_option(o);
 
    optgroups = NULL;
    layouts = NULL;
