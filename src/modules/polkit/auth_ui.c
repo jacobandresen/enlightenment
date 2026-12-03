@@ -53,11 +53,15 @@ _cb_ok(void *data EINA_UNUSED, Evas_Object *obj,
         char *passwd = elm_entry_markup_to_utf8(str);
         if (passwd)
           {
+             size_t len = strlen(passwd);
+
              ps->auth_pid = e_auth_polkit_begin(passwd, ps->cookie, ps->target_uid);
+             e_util_memclear(passwd, len);
              free(passwd);
-             return;
+             if (ps->auth_pid > 0) return;
           }
      }
+   E_FREE_FUNC(ps->exe_exit_handler, ecore_event_handler_del);
    evas_object_del(ps->win);
 }
 

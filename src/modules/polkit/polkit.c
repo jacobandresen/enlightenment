@@ -26,7 +26,12 @@ static Eina_Hash *sessions = NULL;
 static void
 _session_free(Polkit_Session *ps)
 {
-   if (ps->reply) eldbus_connection_send(pk_conn, ps->reply, NULL, NULL, -1);
+   E_FREE_FUNC(ps->exe_exit_handler, ecore_event_handler_del);
+   if (ps->reply)
+     {
+        if (pk_conn) eldbus_connection_send(pk_conn, ps->reply, NULL, NULL, -1);
+        else eldbus_message_unref(ps->reply);
+     }
    ps->reply = NULL;
    if (ps->pend_reply) eldbus_pending_cancel(ps->pend_reply);
    ps->pend_reply = NULL;
@@ -161,11 +166,12 @@ cb_agent_begin_authentication(const Eldbus_Service_Interface *iface EINA_UNUSED,
  */
    while (eldbus_message_iter_get_and_next(ident, 'r', &item))
      {
-        const char *v1;
+        const char *v1 = NULL;
         Eldbus_Message_Iter *dict = NULL;
 
-        v1 = NULL;
-        eldbus_message_iter_arguments_get(item, "sa{sv}", &v1, &dict);
+        if (!eldbus_message_iter_arguments_get(item, "sa{sv}", &v1, &dict) ||
+            (!v1) || (!dict))
+          continue;
         if (!strcmp(v1, "unix-user"))
           eldbus_message_iter_dict_iterate(dict, "sv", iterate_dict, ps);
         else
@@ -179,7 +185,11 @@ cb_agent_begin_authentication(const Eldbus_Service_Interface *iface EINA_UNUSED,
    session_show(ps);
    return NULL;
 err:
-   if (ps) session_free(ps);
+   if (ps)
+     {
+        if (ps->reply) eldbus_message_unref(ps->reply);
+        free(ps);
+     }
    return eldbus_message_method_return_new(msg);
 }
 
@@ -316,8 +326,8 @@ cb_login_prop(void *data EINA_UNUSED, const Eldbus_Message *msg,
    Eldbus_Message_Iter *array;
 
    pend_call = NULL;
-   if (eldbus_message_error_get(msg, NULL, NULL)) return;
-   if (eldbus_message_arguments_get(msg, "a{sv}", &array))
+   if (!eldbus_message_error_get(msg, NULL, NULL) &&
+       eldbus_message_arguments_get(msg, "a{sv}", &array))
      {
         eldbus_message_iter_dict_iterate(array, "sv",
                                          cb_login_prop_entry, NULL);
@@ -416,11 +426,6 @@ cb_name_owner_changed(void *data EINA_UNUSED,
         pk_proxy = NULL;
         if (pk_obj) eldbus_object_unref(pk_obj);
         pk_obj = NULL;
-
-        if (pk_proxy) eldbus_proxy_unref(pk_proxy);
-        pk_proxy = NULL;
-        if (pk_obj) eldbus_object_unref(pk_obj);
-        pk_obj = NULL;
         if (ses_proxy2) eldbus_proxy_unref(ses_proxy2);
         ses_proxy2 = NULL;
         if (ses_proxy) eldbus_proxy_unref(ses_proxy);
@@ -493,11 +498,6 @@ e_mod_polkit_unregister(void)
    agent_iface = NULL;
    if (owner_gain_timer) ecore_timer_del(owner_gain_timer);
    owner_gain_timer = NULL;
-
-   if (pk_proxy) eldbus_proxy_unref(pk_proxy);
-   pk_proxy = NULL;
-   if (pk_obj) eldbus_object_unref(pk_obj);
-   pk_obj = NULL;
 
    if (pk_proxy) eldbus_proxy_unref(pk_proxy);
    pk_proxy = NULL;
