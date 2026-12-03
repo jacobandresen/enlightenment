@@ -24,6 +24,7 @@ struct _E_XWayland_Server
 
    Ecore_Fd_Handler *abs_hdlr, *unx_hdlr;
    Ecore_Event_Handler *sig_hdlr;
+   Ecore_Thread *xinit_thread;
 
    struct
      {
@@ -175,7 +176,7 @@ err:
 }
 
 static Eina_Bool
-_cb_xserver_event(void *data EINA_UNUSED, Ecore_Fd_Handler *hdlr EINA_UNUSED)
+_cb_xserver_event(void *data EINA_UNUSED, Ecore_Fd_Handler *hdlr)
 {
    int socks[2], wms[2], fd;
    char disp[8], s[12], xserver[PATH_MAX];
@@ -237,19 +238,20 @@ fail:
       default:
         close(socks[1]);
         e_comp_wl->xwl_client = wl_client_create(exs->wl_disp, socks[0]);
+        if (!e_comp_wl->xwl_client) close(socks[0]);
 
         close(wms[1]);
         exs->wm_fd = wms[0];
 
         /* TODO: watch process ?? */
 
-        if (exs->abs_hdlr)
+        if ((exs->abs_hdlr) && (exs->abs_hdlr != hdlr))
           ecore_main_fd_handler_del(exs->abs_hdlr);
-        if (exs->unx_hdlr)
+        if ((exs->unx_hdlr) && (exs->unx_hdlr != hdlr))
           ecore_main_fd_handler_del(exs->unx_hdlr);
         exs->abs_hdlr = NULL;
         exs->unx_hdlr = NULL;
-        break;
+        return ECORE_CALLBACK_CANCEL;
       case -1:
         ERR("Failed to fork: %m");
         close(socks[0]);
@@ -272,8 +274,9 @@ xwayland_fatal(void *d EINA_UNUSED)
 }
 
 static void
-xnotify(void *d EINA_UNUSED, Ecore_Thread *eth EINA_UNUSED, void *disp)
+xnotify(void *d EINA_UNUSED, Ecore_Thread *eth, void *disp)
 {
+   if ((!exs) || (exs->xinit_thread != eth)) return;
    if (!disp)
      {
         e_util_dialog_internal(_("Error"), _("Could not open X11 socket connection."));
@@ -299,11 +302,16 @@ xinit(void *d, Ecore_Thread *eth)
    if (open_display) disp = open_display(d);
    else ERR("Could not resolve XOpenDisplay");
    free(d);
-   ecore_thread_feedback(eth, disp);
+   if (!ecore_thread_check(eth))
+     ecore_thread_feedback(eth, disp);
 }
 
 static void
-xend(){}
+xend(void *d EINA_UNUSED, Ecore_Thread *eth)
+{
+   if ((exs) && (exs->xinit_thread == eth))
+     exs->xinit_thread = NULL;
+}
 
 static Eina_Bool
 _cb_signal_event(void *data EINA_UNUSED, int type EINA_UNUSED, void *event)
@@ -318,8 +326,10 @@ _cb_signal_event(void *data EINA_UNUSED, int type EINA_UNUSED, void *event)
     * initialized. */
 
    DBG("XWayland Finished Init");
+   exs->sig_hdlr = NULL;
    snprintf(buf, sizeof(buf), ":%d", exs->disp);
-   ecore_thread_feedback_run(xinit, xnotify, (Ecore_Thread_Cb)xend, (Ecore_Thread_Cb)xend, strdup(buf), 0);
+   exs->xinit_thread =
+     ecore_thread_feedback_run(xinit, xnotify, xend, xend, strdup(buf), 0);
 
    return ECORE_CALLBACK_CANCEL;
 }
@@ -397,11 +407,16 @@ xwl_init(void *d EINA_UNUSED)
 
         /* try to bind abstract socket */
         exs->abs_fd = _abstract_socket_bind(exs->disp);
-        if ((exs->abs_fd < 0) && (errno == EADDRINUSE))
+        if (exs->abs_fd < 0)
           {
-             exs->disp++;
              unlink(exs->lock);
-             continue;
+             if (errno == EADDRINUSE)
+               {
+                  exs->disp++;
+                  continue;
+               }
+             E_FREE(exs);
+             return EINA_FALSE;
           }
 
         /* try to bind unix socket */
@@ -457,6 +472,11 @@ xwl_shutdown(void)
    if (exs->wm_fd >= 0) close(exs->wm_fd);
 
    if (exs->sig_hdlr) ecore_event_handler_del(exs->sig_hdlr);
+   if (exs->xinit_thread)
+     {
+        ecore_thread_cancel(exs->xinit_thread);
+        exs->xinit_thread = NULL;
+     }
 
    E_FREE(exs);
    if (!stopping)

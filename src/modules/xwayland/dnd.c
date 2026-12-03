@@ -39,6 +39,7 @@ typedef struct
    Ecore_X_Atom selection;
    Ecore_X_Atom property;
    Eina_Binbuf *buf;
+   int fd;
    Eina_Bool incr E_BITFIELD;
 } Pipe;
 
@@ -47,8 +48,10 @@ static Ecore_X_Window owner_win;
 static void
 _pipe_free(Pipe *p)
 {
-   close(ecore_main_fd_handler_fd_get(p->fdh));
-   ecore_main_fd_handler_del(p->fdh);
+   if (p->fdh)
+     ecore_main_fd_handler_del(p->fdh);
+   if (p->fd >= 0)
+     close(p->fd);
    eina_binbuf_free(p->buf);
    free(p);
 }
@@ -130,6 +133,12 @@ _xwayland_send_send(E_Comp_Wl_Data_Source *source EINA_UNUSED, const char* mime_
 
    DBG("XWL Data Source Source Send");
 
+   if (!xconvertselection)
+     {
+        close(fd);
+        return;
+     }
+
    if (e_comp_wl->drag_client)
      {
         _xdnd_finish(0);
@@ -141,6 +150,7 @@ _xwayland_send_send(E_Comp_Wl_Data_Source *source EINA_UNUSED, const char* mime_
    else
      type = ecore_x_atom_get(mime_type);
 
+   if (cur_fd >= 0) close(cur_fd);
    cur_fd = fd;
    xconvertselection(ecore_x_display_get(), sel, type, xwl_dnd_atom, e_comp->cm_selection, 0);
 }
@@ -155,7 +165,8 @@ static void
 _xwayland_cancelled_send(E_Comp_Wl_Data_Source *source EINA_UNUSED)
 {
    DBG("XWL Data Source Cancelled Send");
-   e_object_del(E_OBJECT(e_comp_wl->drag));
+   if (e_comp_wl->drag)
+     e_object_del(E_OBJECT(e_comp_wl->drag));
 }
 
 static Eina_Bool
@@ -206,7 +217,7 @@ _xwl_fixes_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Even
                        if (num > 3)
                          {
                             ecore_x_window_prop_property_set(e_comp->cm_selection,
-                                                             ECORE_X_ATOM_XDND_TYPE_LIST, ECORE_X_ATOM_ATOM, 32, names, num);
+                                                             ECORE_X_ATOM_XDND_TYPE_LIST, ECORE_X_ATOM_ATOM, 32, types, num);
                          }
                     }
                   free(data);
@@ -217,22 +228,38 @@ _xwl_fixes_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Even
                   e_comp_wl->drag_client = e_pixmap_find_client(E_PIXMAP_TYPE_X, ev->owner);
                   if (!e_comp_wl->drag_client) e_comp_wl->drag_client = e_comp_wl->ptr.ec;
                   e_comp_wl->drag = e_drag_new(x, y, (const char**)names, num, NULL, 0, NULL, _xwayland_drop);
-                  e_comp_wl->drag->button_mask = evas_pointer_button_down_mask_get(e_comp->evas);
-                  ecore_x_window_move_resize(e_comp->cm_selection, 0, 0, e_comp->w, e_comp->h);
-                  ecore_x_window_show(e_comp->cm_selection);
-                  e_drag_start(e_comp_wl->drag, x, y);
-                  if (e_comp_wl->ptr.ec)
-                    e_comp_wl_data_device_send_enter(e_comp_wl->ptr.ec);
-                  e_comp_canvas_feed_mouse_up(0);
-                  source = e_comp_wl_data_manager_source_create(e_comp_wl->xwl_client,
-                                                                e_comp_wl->mgr.resource, 0);
-                  source->current_dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
-                  source->dnd_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
-                  e_comp_wl->drag_source = source;
-                  source->target = _xwayland_target_send;
-                  source->send = _xwayland_send_send;
-                  source->cancelled = _xwayland_cancelled_send;
-                  source->mime_types = namelist;
+                  if (e_comp_wl->drag)
+                    {
+                       e_comp_wl->drag->button_mask = evas_pointer_button_down_mask_get(e_comp->evas);
+                       ecore_x_window_move_resize(e_comp->cm_selection, 0, 0, e_comp->w, e_comp->h);
+                       ecore_x_window_show(e_comp->cm_selection);
+                       e_drag_start(e_comp_wl->drag, x, y);
+                       if (e_comp_wl->ptr.ec)
+                         e_comp_wl_data_device_send_enter(e_comp_wl->ptr.ec);
+                       e_comp_canvas_feed_mouse_up(0);
+                    }
+                  if (e_comp_wl->xwl_client && e_comp_wl->mgr.resource)
+                    source = e_comp_wl_data_manager_source_create(e_comp_wl->xwl_client,
+                                                                  e_comp_wl->mgr.resource, 0);
+                  else
+                    source = NULL;
+                  if (source)
+                    {
+                       source->current_dnd_action = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+                       source->dnd_actions = WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+                       e_comp_wl->drag_source = source;
+                       source->target = _xwayland_target_send;
+                       source->send = _xwayland_send_send;
+                       source->cancelled = _xwayland_cancelled_send;
+                       source->mime_types = namelist;
+                       namelist = NULL;
+                    }
+                  if (namelist)
+                    {
+                       while (eina_array_count(namelist))
+                         eina_stringshare_del(eina_array_pop(namelist));
+                       eina_array_free(namelist);
+                    }
                   for (i = 0; i < num; i++) free(names[i]);
                   free(names);
                }
@@ -255,14 +282,20 @@ _xwl_fixes_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Even
              if (e_comp_wl->selection.data_source)
                {
                   E_Comp_Wl_Data_Source *psource = e_comp_wl->selection.data_source;
+                  if (!e_comp_wl->clipboard.xwl_owner)
+                    wl_list_remove(&e_comp_wl->selection.data_source_listener.link);
+                  e_comp_wl->selection.data_source = NULL;
                   if (psource->cancelled)
                     psource->cancelled(psource);
                }
+             if (e_comp_wl->clipboard.source)
+               e_comp_wl_clipboard_source_unref((E_Comp_Wl_Clipboard_Source *)e_comp_wl->clipboard.source);
              e_comp_wl->clipboard.source = NULL;
              e_comp_wl->selection.data_source = NULL;
              e_comp_wl->clipboard.xwl_owner = ev->owner;
-             xconvertselection(ecore_x_display_get(), ECORE_X_ATOM_SELECTION_CLIPBOARD,
-               ECORE_X_ATOM_SELECTION_TARGETS, xwl_dnd_atom, e_comp->cm_selection, 0);
+             if (xconvertselection)
+               xconvertselection(ecore_x_display_get(), ECORE_X_ATOM_SELECTION_CLIPBOARD,
+                 ECORE_X_ATOM_SELECTION_TARGETS, xwl_dnd_atom, e_comp->cm_selection, 0);
           }
         else
           e_comp_wl->clipboard.xwl_owner = 0;
@@ -285,20 +318,32 @@ static Eina_Bool
 _xfer_data_write(Xfer_Data *xd, Ecore_Fd_Handler *fdh)
 {
    int fd = ecore_main_fd_handler_fd_get(fdh);
-   xd->offset += write(fd, eina_binbuf_string_get(xd->buf) + xd->offset, eina_binbuf_length_get(xd->buf) - xd->offset);
-   if (xd->offset == eina_binbuf_length_get(xd->buf))
+   size_t total = eina_binbuf_length_get(xd->buf);
+   ssize_t written;
+
+   written = write(fd, eina_binbuf_string_get(xd->buf) + xd->offset, total - xd->offset);
+   if (written < 0)
+     {
+        if ((errno == EINTR) || (errno == EAGAIN))
+          return ECORE_CALLBACK_RENEW;
+     }
+   else
+     xd->offset += (unsigned int)written;
+
+   if ((xd->offset >= total) || (written <= 0))
      {
         if (xd->xdnd)
-          _xdnd_finish(1);
+          {
+             _xdnd_finish(xd->offset >= total);
+             _xwayland_dnd_finish();
+          }
         close(fd);
-        ecore_main_fd_handler_del(fdh);
-        _xwayland_dnd_finish();
         eina_binbuf_free(xd->buf);
         xfer_data_list = eina_inlist_remove(xfer_data_list, EINA_INLIST_GET(xd));
         free(xd);
-        return EINA_FALSE;
+        return ECORE_CALLBACK_CANCEL;
      }
-   return EINA_TRUE;
+   return ECORE_CALLBACK_RENEW;
 }
 
 static Eina_Bool
@@ -310,7 +355,8 @@ _xwl_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sele
    DBG("XWL SELECTION NOTIFY");
    if ((ev->selection != ECORE_X_SELECTION_XDND) && (ev->selection != ECORE_X_SELECTION_CLIPBOARD))
      {
-        e_object_del(E_OBJECT(e_comp_wl->drag));
+        if (e_comp_wl->drag)
+          e_object_del(E_OBJECT(e_comp_wl->drag));
         return ECORE_CALLBACK_RENEW;
      }
    if (ev->selection == ECORE_X_SELECTION_CLIPBOARD)
@@ -319,13 +365,15 @@ _xwl_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sele
           {
              Ecore_X_Selection_Data_Targets *tgs = ev->data;
              E_Comp_Wl_Clipboard_Source *source;
-             E_Comp_Wl_Data_Source *dsource;
+             E_Client *focused;
              int i;
 
+             if (!tgs) return ECORE_CALLBACK_RENEW;
+             if (e_comp_wl->clipboard.source)
+               e_comp_wl_clipboard_source_unref((E_Comp_Wl_Clipboard_Source *)e_comp_wl->clipboard.source);
              source = e_comp_wl_clipboard_source_create(NULL, 0, -1);
-             dsource = e_comp_wl_data_manager_source_create(e_comp_wl->xwl_client,
-               e_comp_wl->mgr.resource, 0);
-             source->data_source.mime_types = eina_array_new(tgs->num_targets);
+             if (!source) return ECORE_CALLBACK_RENEW;
+             source->data_source.mime_types = eina_array_new(tgs->num_targets > 0 ? tgs->num_targets : 1);
              for (i = 0; i < tgs->num_targets; i++)
                if (tgs->targets[i])
                  {
@@ -337,22 +385,50 @@ _xwl_selection_notify(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sele
 
              e_comp_wl->clipboard.source = source;
              e_comp_wl->selection.data_source = &source->data_source;
-             source->data_source.resource = dsource->resource;
              source->data_source.send = _xwayland_send_send;
              source->data_source.cancelled = _xwayland_send_cancelled;
-             if (e_client_has_xwindow(e_client_focused_get()))
+             focused = e_client_focused_get();
+             if (focused && (!e_client_has_xwindow(focused)))
                e_comp_wl_data_device_keyboard_focus_set();
              return ECORE_CALLBACK_RENEW;
           }
      }
    if (ev->property != xwl_dnd_atom) return ECORE_CALLBACK_RENEW;
+   if (cur_fd < 0) return ECORE_CALLBACK_RENEW;
    sd = ev->data;
+   if ((!sd) || ((!sd->data) && (sd->length > 0)))
+     {
+        close(cur_fd);
+        cur_fd = -1;
+        return ECORE_CALLBACK_RENEW;
+     }
    xd = E_NEW(Xfer_Data, 1);
+   if (!xd)
+     {
+        close(cur_fd);
+        cur_fd = -1;
+        return ECORE_CALLBACK_RENEW;
+     }
    /* steal event data */
-   xd->buf = eina_binbuf_manage_new(eina_memdup(sd->data, sd->length, 0), sd->length, EINA_FALSE);
+   xd->buf = eina_binbuf_manage_new(sd->length ? eina_memdup(sd->data, sd->length, 0) : NULL, sd->length, EINA_FALSE);
+   if (!xd->buf)
+     {
+        close(cur_fd);
+        cur_fd = -1;
+        free(xd);
+        return ECORE_CALLBACK_RENEW;
+     }
    xd->xdnd = ev->selection == ECORE_X_SELECTION_XDND;
 
    xd->fdh = ecore_main_fd_handler_add(cur_fd, ECORE_FD_WRITE, (void*)_xfer_data_write, xd, NULL, NULL);
+   if (!xd->fdh)
+     {
+        close(cur_fd);
+        cur_fd = -1;
+        eina_binbuf_free(xd->buf);
+        free(xd);
+        return ECORE_CALLBACK_RENEW;
+     }
    xfer_data_list = eina_inlist_append(xfer_data_list, EINA_INLIST_GET(xd));
    cur_fd = -1;
 
@@ -367,7 +443,13 @@ _xwl_pipe_read(void *data, Ecore_Fd_Handler *fdh)
    unsigned char *buf;
 
    buf = malloc(INCR_CHUNK_SIZE);
-   if (!buf) goto err;
+   if (!buf)
+     {
+        _incr_update(p, 0);
+        p->fdh = NULL;
+        eina_hash_del_by_key(pipes, &p->win);
+        return ECORE_CALLBACK_CANCEL;
+     }
 
    len = read(ecore_main_fd_handler_fd_get(fdh), (void*)buf, INCR_CHUNK_SIZE);
    if (len == INCR_CHUNK_SIZE)
@@ -390,25 +472,32 @@ _xwl_pipe_read(void *data, Ecore_Fd_Handler *fdh)
      {
         p->buf = eina_binbuf_manage_new(buf, len, 0);
      }
+   else if ((len < 0) && ((errno == EINTR) || (errno == EAGAIN)))
+     {
+        free(buf);
+        return ECORE_CALLBACK_RENEW;
+     }
    else
      {
         _incr_update(p, 0);
+        p->fdh = NULL;
         eina_hash_del_by_key(pipes, &p->win);
         free(buf);
-        return ECORE_CALLBACK_RENEW;
+        return ECORE_CALLBACK_CANCEL;
      }
    _incr_upload(p);
    if (p->incr)
      {
         ecore_main_fd_handler_active_set(p->fdh, 0);
+        return ECORE_CALLBACK_RENEW;
      }
    else
      {
         _incr_update(p, 1);
+        p->fdh = NULL;
         eina_hash_del_by_key(pipes, &p->win);
+        return ECORE_CALLBACK_CANCEL;
      }
-err:
-   return ECORE_CALLBACK_RENEW;
 }
 
 static Eina_Bool
@@ -428,16 +517,22 @@ _xwl_selection_request(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sel
    if (ev->target == ECORE_X_ATOM_SELECTION_TARGETS)
      {
         Ecore_X_Atom *atoms;
+        unsigned int count = source->mime_types ? eina_array_count(source->mime_types) : 0;
         int i = 0;
 
-        atoms = alloca((2 + eina_array_count(source->mime_types)) * sizeof(void*));
-        it = eina_array_iterator_new(source->mime_types);
-        EINA_ITERATOR_FOREACH(it, type)
-          atoms[i++] = ecore_x_atom_get(type);
+        atoms = malloc((2 + count) * sizeof(*atoms));
+        if (!atoms) return ECORE_CALLBACK_RENEW;
+        if (source->mime_types)
+          {
+             it = eina_array_iterator_new(source->mime_types);
+             EINA_ITERATOR_FOREACH(it, type)
+               atoms[i++] = ecore_x_atom_get(type);
+          }
         atoms[i++] = timestamp_atom;
         atoms[i++] = ECORE_X_ATOM_SELECTION_TARGETS;
         ecore_x_window_prop_property_set(ev->requestor, ev->property, ECORE_X_ATOM_ATOM, 32, atoms, i);
         ecore_x_selection_notify_send(ev->requestor, ev->selection, ev->target, ev->property, 0);
+        free(atoms);
      }
    else if (ev->target == timestamp_atom)
      {
@@ -447,12 +542,13 @@ _xwl_selection_request(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sel
         ecore_x_window_prop_property_set(ev->requestor, ev->property, int_atom, 32, (void*)&timestamp, 1);
         ecore_x_selection_notify_send(ev->requestor, ev->selection, ev->target, ev->property, 0);
      }
-   else if (ev->requestor != e_comp->cm_selection)
+   else if ((ev->requestor != e_comp->cm_selection) && (source->mime_types) && (source->send))
      {
-        const char *name;
+        char *name;
         Pipe *p;
 
         name = ecore_x_atom_name_get(ev->target);
+        if (!name) return ECORE_CALLBACK_RENEW;
         it = eina_array_iterator_new(source->mime_types);
         EINA_ITERATOR_FOREACH(it, type)
           if (eina_streq(name, type))
@@ -469,23 +565,35 @@ _xwl_selection_request(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_X_Event_Sel
                     break;
                  }
                p = E_NEW(Pipe, 1);
-               if (p)
+               if (!p)
                  {
-                    p->fdh = ecore_main_fd_handler_add(fds[0], ECORE_FD_READ, _xwl_pipe_read, p, NULL, NULL);
-                    p->win = ev->requestor;
-                    p->source = source;
-                    wl_data_source_send_send(source->resource, type, fds[1]);
+                    close(fds[0]);
                     close(fds[1]);
-                    p->atom = ev->target;
-                    p->selection = ev->selection;
-                    p->property = ev->property;
-                    ec = e_pixmap_find_client(E_PIXMAP_TYPE_X, ev->requestor);
-                    if (ec && ec->override)
-                      ecore_x_window_sniff(ev->requestor);
-                    eina_hash_add(pipes, &p->win, p);
+                    break;
                  }
+               p->fd = fds[0];
+               p->fdh = ecore_main_fd_handler_add(fds[0], ECORE_FD_READ, _xwl_pipe_read, p, NULL, NULL);
+               if (!p->fdh)
+                 {
+                    close(fds[0]);
+                    close(fds[1]);
+                    free(p);
+                    break;
+                 }
+               p->win = ev->requestor;
+               p->source = source;
+               source->send(source, type, fds[1]);
+               p->atom = ev->target;
+               p->selection = ev->selection;
+               p->property = ev->property;
+               ec = e_pixmap_find_client(E_PIXMAP_TYPE_X, ev->requestor);
+               if (ec && ec->override)
+                 ecore_x_window_sniff(ev->requestor);
+               eina_hash_del_by_key(pipes, &p->win);
+               eina_hash_add(pipes, &p->win, p);
                break;
             }
+        free(name);
      }
    eina_iterator_free(it);
    return ECORE_CALLBACK_RENEW;
@@ -518,7 +626,7 @@ dnd_init(void)
    string_atom = ecore_x_atom_get("UTF8_STRING");
    timestamp_atom = ecore_x_atom_get("TIMESTAMP");
    int_atom = ecore_x_atom_get("INTEGER");
-   incr_atom = ecore_x_atom_get("TIMESTAMP");
+   incr_atom = ecore_x_atom_get("INCR");
    xwl_dnd_atom = ecore_x_atom_get("E_XWL_DND_ATOM_HAHA");
    pipes = eina_hash_int32_new((Eina_Free_Cb)_pipe_free);
    e_comp_shape_queue();
@@ -529,6 +637,11 @@ dnd_shutdown(void)
 {
    Xfer_Data *xd;
 
+   if (cur_fd >= 0)
+     {
+        close(cur_fd);
+        cur_fd = -1;
+     }
    E_FREE_LIST(handlers, ecore_event_handler_del);
    E_FREE_FUNC(pipes, eina_hash_free);
    while (xfer_data_list)
@@ -539,5 +652,10 @@ dnd_shutdown(void)
         ecore_main_fd_handler_del(xd->fdh);
         eina_binbuf_free(xd->buf);
         free(xd);
+     }
+   if (xwl_log_dom >= 0)
+     {
+        eina_log_domain_unregister(xwl_log_dom);
+        xwl_log_dom = -1;
      }
 }
