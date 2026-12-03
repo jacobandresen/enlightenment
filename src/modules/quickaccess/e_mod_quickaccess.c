@@ -273,7 +273,7 @@ _e_qa_entry_relaunch_setup_continue(void *data, E_Dialog *dia)
 
    if (dia) e_object_del(E_OBJECT(dia));
    entry->dia = NULL;
-   if (!entry->client->icccm.command.argv)
+   if ((!entry->client) || (!entry->client->icccm.command.argv))
      {
         e_util_dialog_show(_("Quickaccess Error"), _("Could not determine command for starting this application!"));
         /* FIXME: e_entry_dialog? */
@@ -283,11 +283,17 @@ _e_qa_entry_relaunch_setup_continue(void *data, E_Dialog *dia)
    buf[0] = 0;
    for (i = 0; i < entry->client->icccm.command.argc; i++)
      {
-        if ((sizeof(buf) - strlen(buf)) <
-            (strlen(entry->client->icccm.command.argv[i]) - 2))
+        const char *arg = entry->client->icccm.command.argv[i];
+        size_t used = strlen(buf);
+        size_t alen;
+
+        if (!arg) continue;
+        alen = strlen(arg);
+        if (alen + 2 > sizeof(buf) - used)
           break;
-        strcat(buf, entry->client->icccm.command.argv[i]);
-        strcat(buf, " ");
+        memcpy(buf + used, arg, alen);
+        buf[used + alen] = ' ';
+        buf[used + alen + 1] = '\0';
      }
    entry->cmd = eina_stringshare_add(buf);
    if (entry->transient)
@@ -919,18 +925,32 @@ _e_qa_entry_config_apply(E_Quick_Access_Entry *entry)
 static Eina_Bool
 _e_qa_help_timeout(void *data EINA_UNUSED)
 {
-   if (qa_mod->help_dia) e_object_del(qa_mod->help_dia);
-   if (qa_mod->demo_dia)
-     {
-        E_Quick_Access_Entry *entry;
-        entry = _e_qa_entry_find_border(e_win_client_get(qa_mod->demo_dia->win));
-        e_qa_entry_free(entry);
-        e_object_del(E_OBJECT(qa_mod->demo_dia));
-     }
-   if (qa_mod->help_timer) ecore_timer_del(qa_mod->help_timer);
-   if (qa_mod->help_timeout) ecore_timer_del(qa_mod->help_timeout);
+   E_Object *help_dia = qa_mod->help_dia;
+   E_Dialog *demo_dia = qa_mod->demo_dia;
+
+   qa_mod->help_dia = NULL;
+   qa_mod->demo_dia = NULL;
    qa_mod->demo_state = 0;
-   qa_mod->help_timeout = qa_mod->help_timer = NULL;
+   E_FREE_FUNC(qa_mod->help_timer, ecore_timer_del);
+   E_FREE_FUNC(qa_mod->help_timeout, ecore_timer_del);
+
+   if (help_dia)
+     {
+        e_object_free_attach_func_set(help_dia, NULL);
+        e_object_del(help_dia);
+     }
+   if (demo_dia)
+     {
+        E_Client *ec = demo_dia->win ? e_win_client_get(demo_dia->win) : NULL;
+
+        if (ec)
+          {
+             E_Quick_Access_Entry *entry = _e_qa_entry_find_border(ec);
+             e_qa_entry_free(entry);
+          }
+        e_object_free_attach_func_set(E_OBJECT(demo_dia), NULL);
+        e_object_del(E_OBJECT(demo_dia));
+     }
    return EINA_FALSE;
 }
 
@@ -1385,7 +1405,6 @@ e_qa_shutdown(void)
 
    E_FREE_LIST(_e_qa_event_handlers, ecore_event_handler_del);
    E_FREE_LIST(_e_qa_border_hooks, e_client_hook_del);
-   if (qa_mod->help_timeout) ecore_timer_del(qa_mod->help_timeout);
    _e_qa_help_timeout(NULL);
    e_int_client_menu_hook_del(border_hook);
    border_hook = NULL;
@@ -1399,6 +1418,15 @@ void
 e_qa_entry_free(E_Quick_Access_Entry *entry)
 {
    if (!entry) return;
+   if (entry->dia)
+     {
+        E_Object *dia = E_OBJECT(entry->dia);
+
+        entry->dia = NULL;
+        e_object_data_set(dia, NULL);
+        e_object_free_attach_func_set(dia, NULL);
+        e_object_del(dia);
+     }
    if (entry->exe_handler) ecore_event_handler_del(entry->exe_handler);
    if (entry->client) _e_qa_entry_border_props_restore(entry, entry->client);
    if (entry->cfg_entry) e_qa_config_entry_free(entry);
