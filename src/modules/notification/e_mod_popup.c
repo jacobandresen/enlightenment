@@ -25,6 +25,7 @@ static int next_pos = 0;
 static Eina_Bool
 _notification_timer_cb(Popup_Data *popup)
 {
+   popup->timer = NULL;
    _notification_popup_del(popup->id, E_NOTIFICATION_NOTIFY_CLOSED_REASON_EXPIRED);
    return EINA_FALSE;
 }
@@ -60,14 +61,15 @@ _notification_popup_merge(E_Notification_Notify *n)
    /* TODO  p->n is not fallback alert..*/
    /* TODO  both allow merging */
 
-   len = strlen(popup->notif->body);
-   len += strlen(n->body);
+   len = popup->notif->body ? strlen(popup->notif->body) : 0;
+   len += n->body ? strlen(n->body) : 0;
    len += 5; /* \xE2\x80\xA9 or <PS/> */
    body_final = malloc(len + 1);
    if (body_final)
      {
         /* Hack to allow e to include markup */
-        snprintf(body_final, len + 1, "%s<ps/>%s", popup->notif->body, n->body);
+        snprintf(body_final, len + 1, "%s<ps/>%s",
+                 popup->notif->body ?: "", n->body ?: "");
 
         /* L("set body %s", body_final); */
 
@@ -638,25 +640,28 @@ _notification_popup_refresh(Popup_Data *popup)
                   free(buf2);
                }
           }
-        if ((desktop) && (desktop->icon))
+        if (desktop)
           {
-             size = e_util_icon_size_normalize(width * e_scale);
-             icon_path = efreet_icon_path_find(e_config->icon_theme,
-                                               desktop->icon, size);
-             efreet_desktop_free(desktop);
-
-             o = e_icon_add(popup->e);
-             if (!e_util_icon_theme_set(o, icon_path))
-               evas_object_del(o);
-             else
+             if (desktop->icon)
                {
-                  popup->desktop_icon = o;
-                  edje_object_part_swallow(popup->theme,
-                                           "notification.swallow.desktop_icon",
-                                           popup->desktop_icon);
-                  evas_object_show(o);
-                  e_comp_object_util_del_list_append(popup->win, o);
+                  size = e_util_icon_size_normalize(width * e_scale);
+                  icon_path = efreet_icon_path_find(e_config->icon_theme,
+                                                    desktop->icon, size);
+
+                  o = e_icon_add(popup->e);
+                  if (!e_util_icon_theme_set(o, icon_path))
+                    evas_object_del(o);
+                  else
+                    {
+                       popup->desktop_icon = o;
+                       edje_object_part_swallow(popup->theme,
+                                                "notification.swallow.desktop_icon",
+                                                popup->desktop_icon);
+                       evas_object_show(o);
+                       e_comp_object_util_del_list_append(popup->win, o);
+                    }
                }
+             efreet_desktop_free(desktop);
           }
      }
 
@@ -813,7 +818,7 @@ _notification_format_message(Popup_Data *popup)
    /* FIXME: Filter to only include allowed markup? */
    /* We need to replace \n with <ps/>. FIXME: We need to handle all the
    * newline kinds, and paragraph separator. ATM this will suffice. */
-   eina_strbuf_append(buf, popup->notif->body);
+   eina_strbuf_append(buf, popup->notif->body ?: "");
    eina_strbuf_replace_all(buf, "\n", "<br/>");
    // message is thge shadow sizer part
    edje_object_part_text_set(o, "message",

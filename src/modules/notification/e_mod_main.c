@@ -112,6 +112,11 @@ e_modapi_init(E_Module *m)
                            _("Ensure there's no other module acting as a server "
                              "and that D-Bus is correctly installed and "
                              "running"));
+        e_configure_registry_item_del("extensions/notification");
+        e_configure_registry_category_del("extensions");
+        _notification_cfg_free(notification_cfg);
+        notification_cfg = NULL;
+        E_CONFIG_DD_FREE(conf_edd);
         return NULL;
      }
 
@@ -131,6 +136,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    e_notification_server_unregister();
 
    _notification_cfg_free(notification_cfg);
+   notification_cfg = NULL;
    E_CONFIG_DD_FREE(conf_edd);
    notification_mod = NULL;
    return 1;
