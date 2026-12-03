@@ -3909,11 +3909,6 @@ e_comp_wl_init(void)
    /* Block session recovery for internal windows */
    ecore_wl2_session_recovery_disable();
 
-   /* set gl available if we have ecore_evas support */
-   if (ecore_evas_engine_type_supported_get(ECORE_EVAS_ENGINE_WAYLAND_EGL) ||
-       ecore_evas_engine_type_supported_get(ECORE_EVAS_ENGINE_OPENGL_DRM))
-     e_comp_gl_set(EINA_TRUE);
-
    /* try to create a wayland compositor */
    if (!_e_comp_wl_compositor_create())
      {
