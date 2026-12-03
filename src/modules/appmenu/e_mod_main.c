@@ -202,18 +202,22 @@ e_modapi_shutdown(E_Module *m)
      appmenu_window_free(w);
 
    appmenu_dbus_registrar_server_shutdown(ctxt);
-   eldbus_connection_unref(ctxt->conn);
+   if (ctxt->conn) eldbus_connection_unref(ctxt->conn);
    free(ctxt);
+   appmenu_module = NULL;
    return 1;
 }
 
 void
 appmenu_window_free(E_AppMenu_Window *window)
 {
+   if (window->ctxt->window == window)
+     window->ctxt->window = NULL;
    window->ctxt->windows = eina_list_remove(window->ctxt->windows, window);
-   e_dbusmenu_unload(window->dbus_menu);
-   eldbus_name_owner_changed_callback_del(window->ctxt->conn, window->bus_id,
-                                         appmenu_application_monitor, window);
+   if (window->dbus_menu) e_dbusmenu_unload(window->dbus_menu);
+   if (window->ctxt->conn)
+     eldbus_name_owner_changed_callback_del(window->ctxt->conn, window->bus_id,
+                                           appmenu_application_monitor, window);
    eina_stringshare_del(window->bus_id);
    eina_stringshare_del(window->path);
    free(window);

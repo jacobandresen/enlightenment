@@ -16,8 +16,9 @@ void
 appmenu_application_monitor(void *data, const char *bus EINA_UNUSED, const char *old EINA_UNUSED, const char *new EINA_UNUSED)
 {
    E_AppMenu_Window *window = data;
-   eldbus_service_signal_emit(window->ctxt->iface, SIGNAL_WINDOW_UNREGISTERED,
-                             window->window_id);
+   if (window->ctxt->iface)
+     eldbus_service_signal_emit(window->ctxt->iface, SIGNAL_WINDOW_UNREGISTERED,
+                               window->window_id);
    appmenu_window_free(window);
 }
 
@@ -58,9 +59,19 @@ _on_register_window(const Eldbus_Service_Interface *iface, const Eldbus_Message 
 
 
    bus_id = eldbus_message_sender_get(msg);
+   if (!bus_id)
+     {
+        free(window);
+        return NULL;
+     }
 
    window->window_id = window_id;
    window->dbus_menu = e_dbusmenu_load(conn, bus_id, path, window);
+   if (!window->dbus_menu)
+     {
+        free(window);
+        return NULL;
+     }
    e_dbusmenu_update_cb_set(window->dbus_menu, menu_update_cb);
    e_dbusmenu_pop_request_cb_set(window->dbus_menu, menu_pop_cb);
    window->bus_id = eina_stringshare_add(bus_id);
@@ -188,9 +199,11 @@ static const Eldbus_Service_Interface_Desc registrar_iface = {
 void
 appmenu_dbus_registrar_server_init(E_AppMenu_Context *ctx)
 {
+   if (!ctx->conn) return;
    ctx->iface = eldbus_service_interface_register(ctx->conn,
                                                  REGISTRAR_PATH,
                                                  &registrar_iface);
+   if (!ctx->iface) return;
    eldbus_service_object_data_set(ctx->iface, "ctxt", ctx);
    eldbus_name_request(ctx->conn, REGISTRAR_BUS,
                       ELDBUS_NAME_REQUEST_FLAG_REPLACE_EXISTING, NULL, NULL);
