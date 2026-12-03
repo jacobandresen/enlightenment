@@ -871,10 +871,16 @@ _enm_vpn_genlist_clicked_right_cb(void *data, Evas_Object *gl EINA_UNUSED,
    e_menu_item_label_set(mi, _("Forget"));
    e_menu_item_callback_set(mi, _enm_vpn_menu_forget_cb, vc);
 
+   unsigned int timestamp = 0;
+
+#ifndef HAVE_WAYLAND_ONLY
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     timestamp = ecore_x_current_time_get();
+#endif
    e_menu_activate_mouse(m, e_zone_current_get(),
                          x, y, 1, 1,
                          E_MENU_POP_DIRECTION_DOWN,
-                         ecore_x_current_time_get());
+                         timestamp);
 }
 
 /* Genlist "realized" smart callback: when a VPN row's view exists, ask the
