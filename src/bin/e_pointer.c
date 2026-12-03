@@ -947,7 +947,8 @@ E_API void
 e_pointer_window_add(E_Pointer *ptr, Ecore_Window win)
 {
    ptr->win = win;
-   _e_pointer_x11_setup(ptr, "default");
+   if (e_comp->comp_type != E_PIXMAP_TYPE_WL)
+     _e_pointer_x11_setup(ptr, "default");
 }
 
 E_API void
