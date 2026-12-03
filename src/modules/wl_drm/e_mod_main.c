@@ -61,20 +61,23 @@ _e_mod_drm_cb_activate(void *data EINA_UNUSED, int type EINA_UNUSED, void *event
         evas_damage_rectangle_add(e_comp->evas, 0, 0, e_comp->w, e_comp->h);
         ecore_event_add(E_EVENT_COMPOSITOR_ENABLE, NULL, NULL, NULL);
         ecore_evas_pointer_warp(e_comp->ee, e_comp_wl->ptr.x, e_comp_wl->ptr.y);
-        if (e_comp->pointer->client.ec)
+        if (e_comp->pointer)
           {
-             ecore_evas_object_cursor_set(e_comp->ee,
-                                          e_comp->pointer->client.ec->frame,
-                                          E_LAYER_MAX - 1,
-                                          e_comp->pointer->client.x,
-                                          e_comp->pointer->client.y);
+             if (e_comp->pointer->client.ec)
+               {
+                  ecore_evas_object_cursor_set(e_comp->ee,
+                                               e_comp->pointer->client.ec->frame,
+                                               E_LAYER_MAX - 1,
+                                               e_comp->pointer->client.x,
+                                               e_comp->pointer->client.y);
+               }
+             else
+               ecore_evas_object_cursor_set(e_comp->pointer->ee,
+                                            e_comp->pointer->o_ptr,
+                                            E_LAYER_MAX - 1,
+                                            e_comp->pointer->hot.x,
+                                            e_comp->pointer->hot.y);
           }
-        else
-          ecore_evas_object_cursor_set(e_comp->pointer->ee,
-                                       e_comp->pointer->o_ptr,
-                                       E_LAYER_MAX - 1,
-                                       e_comp->pointer->hot.x,
-                                       e_comp->pointer->hot.y);
      }
    else
      {
@@ -887,7 +890,7 @@ _drm2_init(void)
 static void
 _drm2_shutdown(void)
 {
-   ecore_event_handler_del(seat_handler);
+   E_FREE_FUNC(seat_handler, ecore_event_handler_del);
 }
 
 static E_Comp_Screen_Iface drmiface =
@@ -988,7 +991,7 @@ e_modapi_init(E_Module *m)
    e_comp_wl_input_touch_enabled_set(EINA_TRUE);
 
    e_comp->pointer = e_pointer_canvas_new(e_comp->ee, EINA_TRUE);
-   e_comp->pointer->color = EINA_TRUE;
+   if (e_comp->pointer) e_comp->pointer->color = EINA_TRUE;
 
    activate_handler =
       ecore_event_handler_add(ECORE_DRM2_EVENT_ACTIVATE,
