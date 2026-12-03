@@ -4960,27 +4960,41 @@ e_comp_object_effect_mover_del(E_Comp_Object_Mover *prov)
 }
 ////////////////////////////////////
 
+static Eina_Bool _autoclose_grabbed = EINA_FALSE;
+
+static void _e_comp_object_autoclose_show(void *data EINA_UNUSED, Evas *e EINA_UNUSED, Evas_Object *obj, void *event_info EINA_UNUSED);
+static void _e_comp_object_autoclose_del(void *data EINA_UNUSED, Evas *e EINA_UNUSED, Evas_Object *obj, void *event_info EINA_UNUSED);
+
 static void
 _e_comp_object_autoclose_cleanup(Eina_Bool already_del)
 {
-   if (e_comp->autoclose.obj)
-     {
-        e_comp_ungrab_input(0, 1);
-        if (e_comp->autoclose.del_cb)
-          e_comp->autoclose.del_cb(e_comp->autoclose.data, e_comp->autoclose.obj);
-        else if (!already_del)
-          {
-             evas_object_hide(e_comp->autoclose.obj);
-             E_FREE_FUNC(e_comp->autoclose.obj, evas_object_del);
-          }
-        E_FREE_FUNC(e_comp->autoclose.rect, evas_object_del);
-     }
+   Evas_Object *obj = e_comp->autoclose.obj;
+   E_Comp_Object_Autoclose_Cb del_cb = e_comp->autoclose.del_cb;
+   void *data = e_comp->autoclose.data;
+   Eina_Bool grabbed = _autoclose_grabbed;
+
    e_comp->autoclose.obj = NULL;
    e_comp->autoclose.data = NULL;
    e_comp->autoclose.del_cb = NULL;
    e_comp->autoclose.key_cb = NULL;
    e_comp->autoclose.wheel_cb = NULL;
+   _autoclose_grabbed = EINA_FALSE;
    E_FREE_FUNC(e_comp->autoclose.key_handler, ecore_event_handler_del);
+   E_FREE_FUNC(e_comp->autoclose.rect, evas_object_del);
+   if (obj)
+     {
+        evas_object_event_callback_del_full(obj, EVAS_CALLBACK_SHOW, _e_comp_object_autoclose_show, e_comp);
+        evas_object_event_callback_del_full(obj, EVAS_CALLBACK_DEL, _e_comp_object_autoclose_del, e_comp);
+        if (grabbed)
+          e_comp_ungrab_input(0, 1);
+        if (del_cb)
+          del_cb(data, obj);
+        else if (!already_del)
+          {
+             evas_object_hide(obj);
+             evas_object_del(obj);
+          }
+     }
    e_comp_shape_queue();
 }
 
@@ -5028,7 +5042,7 @@ _e_comp_object_autoclose_setup(Evas_Object *obj)
         evas_object_color_set(e_comp->autoclose.rect, 0, 0, 0, 0);
         evas_object_event_callback_add(e_comp->autoclose.rect, EVAS_CALLBACK_MOUSE_UP, _e_comp_object_autoclose_mouse_up_cb, e_comp);
         evas_object_event_callback_add(e_comp->autoclose.rect, EVAS_CALLBACK_MOUSE_WHEEL, _e_comp_object_autoclose_wheel_cb, e_comp);
-        e_comp_grab_input(0, 1);
+        _autoclose_grabbed = e_comp_grab_input(0, 1);
      }
    evas_object_layer_set(e_comp->autoclose.rect, evas_object_layer_get(obj) - 1);
    evas_object_focus_set(obj, 1);
