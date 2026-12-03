@@ -651,6 +651,7 @@ _ibox_icon_fill_timer(void *data)
 {
    IBox_Icon *ic = data;
 
+   ic->fill_timer = NULL;
    _ibox_icon_fill_preview(ic, EINA_TRUE);
 
    return EINA_FALSE;
@@ -671,10 +672,15 @@ _ibox_icon_fill_preview(IBox_Icon *ic, Eina_Bool is_retry)
      }
 
    img = e_comp_object_util_frame_mirror_add(ec->frame);
-   if ((!img) && (!is_retry))
+   if (!img)
      {
-        if (!ic->fill_timer)
-          ic->fill_timer = ecore_timer_add(0.5, _ibox_icon_fill_timer, ic);
+        if (!is_retry)
+          {
+             if (!ic->fill_timer)
+               ic->fill_timer = ecore_timer_add(0.5, _ibox_icon_fill_timer, ic);
+          }
+        else
+          _ibox_icon_fill_icon(ic);
         return;
      }
    w = ec->client.w;
@@ -689,11 +695,14 @@ _ibox_icon_fill_preview(IBox_Icon *ic, Eina_Bool is_retry)
    evas_object_show(ic->o_icon);
 
    img2 = e_comp_object_util_frame_mirror_add(ec->frame);
-   evas_object_size_hint_aspect_set(img2, EVAS_ASPECT_CONTROL_BOTH, w, h);
-   ic->o_icon2 = img2;
-   edje_object_part_swallow(ic->o_holder2, "e.swallow.preview", ic->o_icon2);
-   evas_object_pass_events_set(ic->o_icon2, 1);
-   evas_object_show(ic->o_icon2);
+   if (img2)
+     {
+        evas_object_size_hint_aspect_set(img2, EVAS_ASPECT_CONTROL_BOTH, w, h);
+        ic->o_icon2 = img2;
+        edje_object_part_swallow(ic->o_holder2, "e.swallow.preview", ic->o_icon2);
+        evas_object_pass_events_set(ic->o_icon2, 1);
+        evas_object_show(ic->o_icon2);
+     }
 }
 
 static void
