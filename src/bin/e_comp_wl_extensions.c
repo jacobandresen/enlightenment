@@ -753,10 +753,13 @@ _action_route_key_list_cb(E_Binding_Context ctxt, Ecore_Event_Key *ev, E_Binding
              case ACTION_ROUTE_MODE_FOCUS_SHARED:
                {
                   struct wl_client *client;
+                  E_Client *focused;
 
                   client = wl_resource_get_client(ar->surface);
-                  if (!e_client_focused_get()) continue;
-                  if (wl_resource_get_client(e_client_focused_get()->comp_data->surface) != client)
+                  focused = e_client_focused_get();
+                  if ((!focused) || (!focused->comp_data) || (!focused->comp_data->surface))
+                    continue;
+                  if (wl_resource_get_client(focused->comp_data->surface) != client)
                     continue;
                   return e_action_find(binding->action);
                }
@@ -2223,6 +2226,7 @@ e_comp_wl_extension_relative_motion_event(uint64_t time_usec, double dx, double 
 
    focused = e_client_focused_get();
    if ((!focused) || e_object_is_del(E_OBJECT(focused)) || (!focused->mouse.in)) return;
+   if ((!focused->comp_data) || (!focused->comp_data->surface)) return;
    if (e_comp_object_frame_exists(focused->frame) && (!focused->comp_data->ssd_mouse_in)) return;
 
    wc = wl_resource_get_client(focused->comp_data->surface);

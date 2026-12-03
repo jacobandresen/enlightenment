@@ -644,7 +644,9 @@ _e_comp_wl_data_device_drag_finished(E_Drag *drag, int dropped)
      }
 #endif
 
-   if (e_comp_wl->selection.target)
+   if ((e_comp_wl->selection.target) &&
+       (e_comp_wl->selection.target->comp_data) &&
+       (e_comp_wl->selection.target->comp_data->surface))
      res = e_comp_wl_data_find_for_client(wl_resource_get_client(e_comp_wl->selection.target->comp_data->surface));
    if (res && data_source->accepted && data_source->current_dnd_action)
      {
@@ -1067,6 +1069,7 @@ e_comp_wl_data_device_send_enter(E_Client *ec)
    if (!e_client_has_xwindow(ec))
      {
         E_Comp_Wl_Data_Source *drag_source = e_comp_wl->drag_source;
+        if ((!ec->comp_data) || (!ec->comp_data->surface)) return;
         data_device_res =
           e_comp_wl_data_find_for_client(wl_resource_get_client(ec->comp_data->surface));
         if (!data_device_res) return;
@@ -1172,6 +1175,7 @@ e_comp_wl_data_device_send_leave(E_Client *ec)
            wl_list_remove(&offer->source_destroy_listener.link);
         }
    }
+   if ((!ec->comp_data) || (!ec->comp_data->surface)) return;
    res = e_comp_wl_data_find_for_client(wl_resource_get_client(ec->comp_data->surface));
    if (res)
      wl_data_device_send_leave(res);
@@ -1183,6 +1187,7 @@ e_comp_wl_data_device_send_offer(E_Client *ec)
    struct wl_resource *data_device_res, *offer_res = NULL;
    E_Comp_Wl_Data_Source *source;
 
+   if ((!ec) || (!ec->comp_data) || (!ec->comp_data->surface)) return NULL;
    data_device_res =
      e_comp_wl_data_find_for_client(wl_resource_get_client(ec->comp_data->surface));
    if (!data_device_res) return NULL;
