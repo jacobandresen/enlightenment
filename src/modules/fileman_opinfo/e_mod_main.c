@@ -219,9 +219,43 @@ _opinfo_op_registry_listener(void *data, const E_Fm2_Op_Registry_Entry *ere)
 }
 
 static void
+_opinfo_op_item_del_cb(void *data EINA_UNUSED, Evas *e EINA_UNUSED, Evas_Object *o, void *event_info EINA_UNUSED)
+{
+   Ecore_Timer *timer;
+   long id;
+
+   evas_object_data_set(o, "opinfo_deleting", o);
+
+   timer = evas_object_data_del(o, "opinfo_del_timer");
+   if (timer) ecore_timer_del(timer);
+
+   id = (long)evas_object_data_del(o, "opinfo_ere_id");
+   if (id)
+     {
+        E_Fm2_Op_Registry_Entry *ere = e_fm2_op_registry_entry_get(id);
+        if (ere)
+          e_fm2_op_registry_entry_listener_del(ere, _opinfo_op_registry_listener, o);
+     }
+}
+
+static void
 _opinfo_op_registry_free_data(void *data)
 {
-   ecore_timer_loop_add(5.0, _opinfo_op_registry_free_data_delayed, data);
+   Evas_Object *o = data;
+   Ecore_Timer *timer;
+
+   if (!o) return;
+   evas_object_data_del(o, "opinfo_ere_id");
+   if (evas_object_data_get(o, "opinfo_deleting")) return;
+
+   timer = evas_object_data_del(o, "opinfo_del_timer");
+   if (timer) ecore_timer_del(timer);
+
+   timer = ecore_timer_loop_add(5.0, _opinfo_op_registry_free_data_delayed, o);
+   if (timer)
+     evas_object_data_set(o, "opinfo_del_timer", timer);
+   else
+     evas_object_del(o);
 }
 
 static Eina_Bool
@@ -231,6 +265,7 @@ _opinfo_op_registry_free_data_delayed(void *data)
 
    if (o)
      {
+        evas_object_data_del(o, "opinfo_del_timer");
         evas_object_del(o);
      }
 
@@ -285,7 +320,8 @@ _opinfo_op_registry_entry_add_cb(void *data, EINA_UNUSED int type, void *event)
 
    _opinfo_op_registry_update_status(inst);
 
-   if (!(ere->op == E_FM_OP_COPY || ere->op == E_FM_OP_MOVE || ere->op == E_FM_OP_REMOVE))
+   if (!(ere->op == E_FM_OP_COPY || ere->op == E_FM_OP_MOVE ||
+         ere->op == E_FM_OP_REMOVE || ere->op == E_FM_OP_SECURE_REMOVE))
       return ECORE_CALLBACK_RENEW;
 
    o = edje_object_add(evas_object_evas_get(inst->o_box));
@@ -294,6 +330,8 @@ _opinfo_op_registry_entry_add_cb(void *data, EINA_UNUSED int type, void *event)
                                    _opinfo_op_registry_abort_cb, (void*)(long)ere->id);
    edje_object_signal_callback_add(o, "e,fm,window,jump", "",
                                    _opinfo_op_registry_window_jump_cb, (void*)(long)ere->id);
+   evas_object_data_set(o, "opinfo_ere_id", (void *)(long)ere->id);
+   evas_object_event_callback_add(o, EVAS_CALLBACK_DEL, _opinfo_op_item_del_cb, NULL);
    elm_box_pack_end(inst->o_box, o);
 
    e_fm2_op_registry_entry_listener_add(ere, _opinfo_op_registry_listener,
@@ -356,12 +394,12 @@ _gc_init(E_Gadcon *gc, const char *name, const char *id, const char *style)
    int r;
 
    inst = E_NEW(Instance, 1);
+   if (!inst) return NULL;
 
    r = asprintf(&inst->theme_file, "%s/e-module-fileman_opinfo.edj",
                 e_module_dir_get(opinfo_module));
    if (r < 0)
      {
-        free(inst->theme_file);
         free(inst);
         return NULL;
      }
@@ -474,8 +512,8 @@ e_modapi_init(E_Module *m)
 E_API int
 e_modapi_shutdown(E_Module *m EINA_UNUSED)
 {
-   opinfo_module = NULL;
    e_gadcon_provider_unregister(&_gadcon_class);
+   opinfo_module = NULL;
    return 1;
 }
 
