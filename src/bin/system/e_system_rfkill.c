@@ -117,8 +117,8 @@ _cb_rfkill_exe_del(void *data, int ev_type EINA_UNUSED, void *event)
                }
              else
                e_system_inout_command_send("rfkill-list", "-");
-             _rfkill_action_free(a);
           }
+        _rfkill_action_free(a);
      }
    return EINA_TRUE;
 }
@@ -132,6 +132,7 @@ _cb_rfkill_exe_data(void *data, int ev_type EINA_UNUSED, void *event)
 
    if (ev->exe != a->exe) return EINA_TRUE;
    if (a->id >= 0) return EINA_TRUE;
+   if (!ev->lines) return EINA_TRUE;
    for (i = 0; ev->lines[i].line; i++)
      {
         int id;
@@ -192,14 +193,14 @@ err:
 static void
 _cb_rfkill_block(void *data EINA_UNUSED, const char *params)
 {
-   if (!_rfkill_dev_verify(params)) return;
+   if ((!params) || (!*params) || (!_rfkill_dev_verify(params))) return;
    _rfkill_do(RFKILL_BLOCK, params);
 }
 
 static void
 _cb_rfkill_unblock(void *data EINA_UNUSED, const char *params)
 {
-   if (!_rfkill_dev_verify(params)) return;
+   if ((!params) || (!*params) || (!_rfkill_dev_verify(params))) return;
    _rfkill_do(RFKILL_UNBLOCK, params);
 }
 

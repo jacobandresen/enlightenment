@@ -33,8 +33,16 @@ _etc_enlightenment_system_conf_check(const char *sys)
    gid_t gl[MAXGROUPS];
    char type[32], usergroup[256], cmd[32], glob[256], buf[1024];
    Eina_Bool in_usergroup;
+   struct stat st;
    FILE *f = fopen("/etc/enlightenment/system.conf", "r");
    if (!f) return 1; // if the config doesn't exist - allow by policy
+   if ((fstat(fileno(f), &st) != 0) || !S_ISREG(st.st_mode) ||
+       (st.st_uid != 0) ||
+       (st.st_mode & (S_IWGRP | S_IXGRP | S_IWOTH | S_IXOTH)))
+     {
+        ERR("Invalid ownership or permissions on /etc/enlightenment/system.conf\n");
+        goto deny;
+     }
 
    gn = getgroups(MAXGROUPS, gl);
    if (gn < 0)
@@ -80,18 +88,18 @@ _etc_enlightenment_system_conf_check(const char *sys)
 
                   in_usergroup = EINA_FALSE;
                   gp = getgrgid(gid);
-                  if (gp)
+                  if (gp && gp->gr_name && eina_fnmatch(usergroup, gp->gr_name, 0))
+                    in_usergroup = EINA_TRUE;
+                  if (!in_usergroup)
                     {
                        for (i = 0; i < gn; i++)
                          {
                             gp = getgrgid(gl[i]);
-                            if (gp)
+                            if (gp && gp->gr_name &&
+                                eina_fnmatch(usergroup, gp->gr_name, 0))
                               {
-                                 if (eina_fnmatch(usergroup, gp->gr_name, 0))
-                                   {
-                                      in_usergroup = EINA_TRUE;
-                                      break;
-                                   }
+                                 in_usergroup = EINA_TRUE;
+                                 break;
                               }
                          }
                     }

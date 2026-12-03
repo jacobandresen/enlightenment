@@ -42,6 +42,30 @@ _stdout_on(void)
    fd_null = -1;
 }
 
+static ssize_t
+_read_exact(int fd, void *buf, size_t len)
+{
+   unsigned char *p = buf;
+   size_t got = 0;
+
+   while (got < len)
+     {
+        ssize_t ret;
+
+        errno = 0;
+        ret = read(fd, p + got, len - got);
+        if (ret < 0)
+          {
+             if (errno == EINTR) continue;
+             if ((errno == EAGAIN) && (got == 0)) return -1;
+             return -2;
+          }
+        if (ret == 0) return 0;
+        got += (size_t)ret;
+     }
+   return (ssize_t)got;
+}
+
 static Eina_Bool
 _cb_stdio_in_read(void *data EINA_UNUSED, Ecore_Fd_Handler *fd_handler EINA_UNUSED)
 {
@@ -49,24 +73,19 @@ _cb_stdio_in_read(void *data EINA_UNUSED, Ecore_Fd_Handler *fd_handler EINA_UNUS
    Message_Head head;
    ssize_t ret;
 
-   errno = 0;
-   ret = read(0, &head, sizeof(head));
-   if (ret < 1)
+   ret = _read_exact(0, &head, sizeof(head));
+   if (ret == -1)
+     goto done;
+   if (ret != (ssize_t)sizeof(head))
      {
-        int e = errno;
-        if ((e == EIO) || (e == EBADF) || (e == EPIPE) ||
-            (e == EINVAL) || (e == ENOSPC) ||
-            (!((e == EAGAIN) || (e == EINTR))))
-          {
-             ecore_main_loop_quit();
-             goto done;
-          }
+        ecore_main_loop_quit();
         goto done;
      }
    else
      {
         char *buf;
 
+        head.cmd[sizeof(head.cmd) - 1] = '\0';
         if (head.size < 0)
           {
              ERR("Invalid message payload size (less than 0)\n");
@@ -86,10 +105,11 @@ _cb_stdio_in_read(void *data EINA_UNUSED, Ecore_Fd_Handler *fd_handler EINA_UNUS
                   ERR("Out of memory for message of size %i bytes\n", head.size);
                   abort();
                }
-             ret = read(0, buf, head.size);
+             ret = _read_exact(0, buf, (size_t)head.size);
              if (ret != head.size)
                {
                   ERR("Cannot read full message payload of %i bytes\n", head.size);
+                  free(buf);
                   abort();
                }
           }
@@ -166,13 +186,15 @@ e_system_inout_command_send(const char *cmd, const char *fmt, ...)
         va_start(ap, fmt);
         printed = vsnprintf(stack_buf, sizeof(stack_buf), fmt, ap);
         va_end(ap);
+        if (printed < 0) goto end;
         if ((size_t)printed >= (sizeof(stack_buf) - 1))
           {
-             buf = malloc(printed + 1);
+             buf = malloc((size_t)printed + 1);
              if (!buf) goto end;
              va_start(ap, fmt);
-             printed = vsnprintf(buf, printed + 1, fmt, ap);
+             printed = vsnprintf(buf, (size_t)printed + 1, fmt, ap);
              va_end(ap);
+             if (printed < 0) goto end;
           }
      }
 
