@@ -33,10 +33,10 @@ _e_xdg_toplevel_drag_cb_attach(struct wl_client *client EINA_UNUSED, struct wl_r
    Toplevel_Drag *td = wl_resource_get_user_data(resource);
    E_Client *ec = wl_resource_get_user_data(toplevel), *attached;
 
-   if ((!td->source) || (!ec) || (e_object_is_del(E_OBJECT(ec)))) return;
+   if ((!td) || (!td->source) || (!ec) || (e_object_is_del(E_OBJECT(ec)))) return;
    attached = td->source->toplevel;
    if ((attached) && (attached != ec) && (!e_object_is_del(E_OBJECT(attached))) &&
-       (attached->comp_data->mapped))
+       (attached->comp_data) && (attached->comp_data->mapped))
      {
         wl_resource_post_error(resource, XDG_TOPLEVEL_DRAG_V1_ERROR_TOPLEVEL_ATTACHED,
                                "a mapped toplevel is already attached");
@@ -65,6 +65,7 @@ _e_xdg_toplevel_drag_cb_resource_destroy(struct wl_resource *resource)
 {
    Toplevel_Drag *td = wl_resource_get_user_data(resource);
 
+   if (!td) return;
    if (td->source)
      {
         wl_list_remove(&td->source_destroy.link);
@@ -88,7 +89,8 @@ _e_xdg_toplevel_drag_manager_cb_get(struct wl_client *client, struct wl_resource
    struct wl_resource *res;
    Toplevel_Drag *td;
 
-   if ((e_comp_wl->drag_source == source) || (e_comp_wl->selection.data_source == source))
+   if ((!source) || (source->dnd_only) ||
+       (e_comp_wl->drag_source == source) || (e_comp_wl->selection.data_source == source))
      {
         wl_resource_post_error(resource, XDG_TOPLEVEL_DRAG_MANAGER_V1_ERROR_INVALID_SOURCE,
                                "the source is already in use");
@@ -137,9 +139,19 @@ _e_xdg_toplevel_drag_manager_cb_bind(struct wl_client *client, void *data EINA_U
    wl_resource_set_implementation(res, &_e_xdg_toplevel_drag_manager_interface, NULL, NULL);
 }
 
+static struct wl_global *xdg_toplevel_drag_global = NULL;
+
 EINTERN Eina_Bool
 e_xdg_toplevel_drag_init(void)
 {
-   return !!wl_global_create(e_comp_wl->wl.disp, &xdg_toplevel_drag_manager_v1_interface,
-                             1, NULL, _e_xdg_toplevel_drag_manager_cb_bind);
+   xdg_toplevel_drag_global =
+     wl_global_create(e_comp_wl->wl.disp, &xdg_toplevel_drag_manager_v1_interface,
+                      1, NULL, _e_xdg_toplevel_drag_manager_cb_bind);
+   return !!xdg_toplevel_drag_global;
+}
+
+EINTERN void
+e_xdg_toplevel_drag_shutdown(void)
+{
+   E_FREE_FUNC(xdg_toplevel_drag_global, wl_global_destroy);
 }

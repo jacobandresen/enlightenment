@@ -142,6 +142,7 @@ e_shell_data_new(unsigned int version)
 
 static Ecore_Job *startup_job;
 static Ecore_Event_Handler *xwl_startup_handler;
+static struct wl_global *wl_shell_global;
 
 static Eina_Bool
 desktop_xwayland_startup(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
@@ -170,15 +171,20 @@ e_modapi_init(E_Module *m)
    Eina_Bool have_shell;
 
    /* try to create global shell interface */
-   if (!wl_global_create(e_comp_wl->wl.disp, &wl_shell_interface, 1,
-                         NULL, wl_shell_cb_bind))
+   wl_shell_global = wl_global_create(e_comp_wl->wl.disp, &wl_shell_interface, 1,
+                                      NULL, wl_shell_cb_bind);
+   if (!wl_shell_global)
      {
         ERR("Could not create shell global");
         return NULL;
      }
 
    have_shell = e_xdg_shell_v6_init() | e_xdg_shell_init();
-   if (!have_shell) return NULL;
+   if (!have_shell)
+     {
+        E_FREE_FUNC(wl_shell_global, wl_global_destroy);
+        return NULL;
+     }
    if (!e_xdg_toplevel_drag_init())
      ERR("Could not create global for xdg_toplevel_drag_manager_v1");
 
@@ -186,6 +192,11 @@ e_modapi_init(E_Module *m)
    if (!e_input_panel_init())
      {
         ERR("Could not init input panel");
+        e_xdg_toplevel_drag_shutdown();
+        e_xdg_shell_shutdown();
+        e_xdg_shell_v6_shutdown();
+        E_FREE_FUNC(wl_shell_global, wl_global_destroy);
+        E_FREE_LIST(hooks, e_client_hook_del);
         return NULL;
      }
 #endif
@@ -203,7 +214,10 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    E_FREE_FUNC(startup_job, ecore_job_del);
    E_FREE_FUNC(xwl_startup_handler, ecore_event_handler_del);
    e_input_panel_shutdown();
+   e_xdg_toplevel_drag_shutdown();
    e_xdg_shell_shutdown();
+   e_xdg_shell_v6_shutdown();
+   E_FREE_FUNC(wl_shell_global, wl_global_destroy);
    E_FREE_FUNC(shell_resources, eina_hash_free);
    E_FREE_FUNC(xdg_shell_resources, eina_hash_free);
    E_FREE_LIST(hooks, e_client_hook_del);

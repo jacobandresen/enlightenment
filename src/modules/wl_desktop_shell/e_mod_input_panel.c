@@ -54,21 +54,28 @@ _e_input_panel_surface_resource_destroy(struct wl_resource *resource)
    E_Client *ec;
 
    ips = wl_resource_get_user_data(resource);
+   if (!ips) return;
    ec = ips->ec;
-   if (!e_object_is_del(E_OBJECT(ec)))
+   if (ec && (!e_object_is_del(E_OBJECT(ec))))
      {
-        if (ec->comp_data->mapped)
+        if (ec->comp_data)
           {
-             if ((ec->comp_data->shell.surface) &&
-                 (ec->comp_data->shell.unmap))
-               ec->comp_data->shell.unmap(ec->comp_data->shell.surface);
+             if (ec->comp_data->mapped)
+               {
+                  if ((ec->comp_data->shell.surface) &&
+                      (ec->comp_data->shell.unmap))
+                    ec->comp_data->shell.unmap(ec->comp_data->shell.surface);
+               }
+             ec->comp_data->shell.surface = NULL;
+             ec->comp_data->shell.configure = NULL;
+             ec->comp_data->shell.map = NULL;
+             ec->comp_data->shell.unmap = NULL;
           }
         if (ec->parent)
           {
              ec->parent->transients =
                 eina_list_remove(ec->parent->transients, ec);
           }
-        ec->comp_data->shell.surface = NULL;
      }
 
    input_panel.surfaces = eina_list_remove(input_panel.surfaces, ips);
@@ -96,6 +103,7 @@ _e_input_panel_surface_visible_update(E_Input_Panel_Surface *ips)
    E_Client *ec;
 
    ec = ips->ec;
+   if ((!ec) || (e_object_is_del(E_OBJECT(ec)))) return;
    if ((ips->showing) &&
        (e_pixmap_usable_get(ec->pixmap)))
      {
@@ -120,6 +128,7 @@ _e_input_panel_surface_configure(struct wl_resource *resource, Evas_Coord x EINA
    E_Input_Panel_Surface *ips;
 
    ips = wl_resource_get_user_data(resource);
+   if ((!ips) || (!ips->ec) || (e_object_is_del(E_OBJECT(ips->ec)))) return;
 
    e_client_util_resize_without_frame(ips->ec, w, h);
 
@@ -321,6 +330,7 @@ e_input_panel_init(void)
    if (!input_panel_global)
      {
         ERR("failed to create wl_global for input panel");
+        E_FREE_LIST(handlers, ecore_event_handler_del);
         return EINA_FALSE;
      }
 

@@ -2152,22 +2152,28 @@ _e_xdg_decoration_manager_cb_bind(struct wl_client *client, void *data EINA_UNUS
                                   NULL, NULL);
 }
 
+static struct wl_global *xdg_wm_base_global = NULL;
+static struct wl_global *xdg_decoration_global = NULL;
+
 EINTERN Eina_Bool
 e_xdg_shell_init(void)
 {
    /* try to create global xdg_shell interface */
-   if (!wl_global_create(e_comp_wl->wl.disp, &xdg_wm_base_interface,
-                         XDG_WM_BASE_SERVER_VERSION,
-                         NULL, _e_xdg_shell_cb_bind))
+   xdg_wm_base_global = wl_global_create(e_comp_wl->wl.disp, &xdg_wm_base_interface,
+                                         XDG_WM_BASE_SERVER_VERSION,
+                                         NULL, _e_xdg_shell_cb_bind);
+   if (!xdg_wm_base_global)
      {
         ERR("Could not create xdg_shell global");
         return EINA_FALSE;
      }
-   if (!wl_global_create(e_comp_wl->wl.disp,
-                         &zxdg_decoration_manager_v1_interface, 1,
-                         NULL, _e_xdg_decoration_manager_cb_bind))
+   xdg_decoration_global = wl_global_create(e_comp_wl->wl.disp,
+                                            &zxdg_decoration_manager_v1_interface, 1,
+                                            NULL, _e_xdg_decoration_manager_cb_bind);
+   if (!xdg_decoration_global)
      {
         ERR("Could not create zxdg_decoration_manager_v1 global");
+        E_FREE_FUNC(xdg_wm_base_global, wl_global_destroy);
         return EINA_FALSE;
      }
    xdg_decorations = eina_hash_pointer_new(NULL);
@@ -2181,6 +2187,8 @@ e_xdg_shell_init(void)
 EINTERN void
 e_xdg_shell_shutdown(void)
 {
+   E_FREE_FUNC(xdg_decoration_global, wl_global_destroy);
+   E_FREE_FUNC(xdg_wm_base_global, wl_global_destroy);
    E_FREE_FUNC(xdg_popup_move_handler, ecore_event_handler_del);
    E_FREE_FUNC(xdg_popup_positioners, eina_hash_free);
    E_FREE_FUNC(xdg_decorations, eina_hash_free);

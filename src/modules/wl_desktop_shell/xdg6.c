@@ -1549,16 +1549,25 @@ _xdg6_client_hook_del(void *d EINA_UNUSED, E_Client *ec)
    _xdg6_client_destroy(ec, 1);
 }
 
+static struct wl_global *xdg_shell_v6_global = NULL;
+
 EINTERN Eina_Bool
 e_xdg_shell_v6_init(void)
 {
    /* try to create global xdg_shell interface */
-   if (!wl_global_create(e_comp_wl->wl.disp, &zxdg_shell_v6_interface, 1,
-                         NULL, _e_xdg_shell_cb_bind))
+   xdg_shell_v6_global = wl_global_create(e_comp_wl->wl.disp, &zxdg_shell_v6_interface, 1,
+                                          NULL, _e_xdg_shell_cb_bind);
+   if (!xdg_shell_v6_global)
      {
         ERR("Could not create xdg_shell global");
         return EINA_FALSE;
      }
    hooks = eina_list_append(hooks, e_client_hook_add(E_CLIENT_HOOK_DEL, _xdg6_client_hook_del, NULL));
    return EINA_TRUE;
+}
+
+EINTERN void
+e_xdg_shell_v6_shutdown(void)
+{
+   E_FREE_FUNC(xdg_shell_v6_global, wl_global_destroy);
 }
