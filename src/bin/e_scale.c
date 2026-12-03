@@ -93,7 +93,7 @@ e_scale_update(void)
    e_pointers_size_set(e_config->cursor_size);
 #ifndef HAVE_WAYLAND_ONLY
    e_xsettings_config_update();
-   if (e_config->scale.set_xapp_dpi)
+   if (e_comp_util_has_x() && e_config->scale.set_xapp_dpi)
      {
         snprintf(buf, sizeof(buf), "%i",
                  (int)((double)e_config->scale.xapp_base_dpi * e_scale));
