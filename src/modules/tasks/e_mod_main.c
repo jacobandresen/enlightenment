@@ -109,6 +109,9 @@ static E_Config_DD *conf_item_edd = NULL;
 
 static Ecore_Timer *task_refill_timer;
 static Ecore_Timer *task_refill_deferred_timer;
+static E_Client_Hook *client_del_hook;
+
+static void _tasks_cb_client_del(void *data EINA_UNUSED, E_Client *ec);
 
 Config *tasks_config = NULL;
 
@@ -178,6 +181,7 @@ e_modapi_init(E_Module *m)
    E_LIST_HANDLER_APPEND(tasks_config->handlers, E_EVENT_CLIENT_FOCUS_IN, _tasks_cb_window_focus_in, NULL);
    E_LIST_HANDLER_APPEND(tasks_config->handlers, E_EVENT_CLIENT_FOCUS_OUT, _tasks_cb_window_focus_out, NULL);
    E_LIST_HANDLER_APPEND(tasks_config->handlers, E_EVENT_DESK_SHOW, _tasks_cb_event_desk_show, NULL);
+   client_del_hook = e_client_hook_add(E_CLIENT_HOOK_DEL, _tasks_cb_client_del, NULL);
 
    e_gadcon_provider_register(&_gadcon_class);
    return m;
@@ -191,6 +195,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    Config_Item *cfg;
 
    e_gadcon_provider_unregister(&_gadcon_class);
+   E_FREE_FUNC(client_del_hook, e_client_hook_del);
    E_FREE_FUNC(task_refill_deferred_timer, ecore_timer_del);
    E_FREE_FUNC(task_refill_timer, ecore_timer_del);
 
@@ -411,9 +416,9 @@ _tasks_client_remove(E_Client *ec)
 }
 
 static void
-_tasks_cb_client_del(void *data EINA_UNUSED, void *obj)
+_tasks_cb_client_del(void *data EINA_UNUSED, E_Client *ec)
 {
-   _tasks_client_remove(obj);
+   _tasks_client_remove(ec);
 }
 
 static Tasks *
@@ -434,7 +439,6 @@ _tasks_new(Evas *e, E_Zone *zone, const char *id)
         if ((!e_client_util_ignored_get(ec)) && (!e_object_is_del(E_OBJECT(ec))) &&
             (!e_client_util_is_popup(ec)))
           {
-             e_object_delfn_add(E_OBJECT(ec), _tasks_cb_client_del, NULL);
              tasks->clients = eina_list_append(tasks->clients, ec);
           }
      }
@@ -773,7 +777,6 @@ _tasks_item_free(Tasks_Item *item)
      }
    if (e_object_is_del(E_OBJECT(item->client)))
      item->tasks->clients = eina_list_remove(item->tasks->clients, item->client);
-   e_object_unref(E_OBJECT(item->client));
    if (item->live_preview_temp || item->live_preview_perm)
      {
         e_comp_object_iconic_preview_del(item->client->frame);
@@ -781,6 +784,7 @@ _tasks_item_free(Tasks_Item *item)
         item->live_preview_perm = 0;
      }
    _tasks_item_preview_del(item);
+   e_object_unref(E_OBJECT(item->client));
    if (item->o_item)
      {
         evas_object_del(item->o_item);
@@ -986,6 +990,7 @@ _tasks_cb_item_mouse_down(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA
         e_gadcon_canvas_zone_geometry_get(item->tasks->gcc->gadcon, &cx, &cy, &cw, &ch);
 
         e_int_client_menu_create(item->client);
+        if (!item->client->border_menu) return;
 
         mi = e_menu_item_new(item->client->border_menu);
         e_menu_item_separator_set(mi, 1);
@@ -1080,6 +1085,11 @@ _tasks_item_preview_add(Tasks_Item *item)
    h = ec->client.h;
    if (ec->shaded)
      evas_object_geometry_get(ec->frame_object, NULL, NULL, &w, &h);
+   if ((w <= 0) || (h <= 0))
+     {
+        _tasks_cb_timer_del(item);
+        return;
+     }
    evas_object_size_hint_aspect_set(img, EVAS_ASPECT_CONTROL_BOTH, w, h);
    evas_object_show(img);
 
@@ -1168,7 +1178,10 @@ _tasks_cb_item_mouse_out(void *data, Evas *e EINA_UNUSED, Evas_Object *obj EINA_
    if (item->o_preview)
      {
         elm_ctxpopup_dismiss(item->o_preview);
-        item->timer = ecore_timer_add(1.0, _tasks_cb_timer_del, item);
+        if (item->timer)
+          ecore_timer_reset(item->timer);
+        else
+          item->timer = ecore_timer_add(1.0, _tasks_cb_timer_del, item);
      }
 }
 
@@ -1283,7 +1296,6 @@ _tasks_cb_event_client_add(void *data EINA_UNUSED, int type EINA_UNUSED, void *e
      {
         if ((!tasks->clients) || (!eina_list_data_find(tasks->clients, ev->ec)))
           {
-             e_object_delfn_add(E_OBJECT(ev->ec), _tasks_cb_client_del, NULL);
              tasks->clients = eina_list_append(tasks->clients, ev->ec);
           }
      }
