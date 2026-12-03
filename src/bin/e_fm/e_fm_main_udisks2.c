@@ -90,7 +90,8 @@ _e_fm_main_udisks2_name_start(void *data EINA_UNUSED, const Eldbus_Message *msg,
    unsigned flag = 0;
    Eldbus_Object *obj;
 
-   if (!eldbus_message_arguments_get(msg, "u", &flag) || !flag)
+   if (eldbus_message_error_get(msg, NULL, NULL) ||
+       !eldbus_message_arguments_get(msg, "u", &flag) || !flag)
      {
         _e_fm_main_udisks2_catch(EINA_FALSE);
         return;
