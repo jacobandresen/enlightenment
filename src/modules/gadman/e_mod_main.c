@@ -109,8 +109,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
         e_action_del("gadman_toggle");
         Man->action = NULL;
      }
-   if (Man->add)
-     ecore_event_handler_del(Man->add);
+   E_FREE_FUNC(Man->add, ecore_event_handler_del);
    Man->waiting = eina_list_free(Man->waiting);
    E_CONFIG_DD_FREE(Man->conf_edd);
    if (Man->conf)
@@ -146,7 +145,7 @@ _cb_config_del(void *data)
             break;
          }
    Man->waiting = eina_list_remove(Man->waiting, data);
-   if (del && Man->add) ecore_event_handler_del(Man->add);
+   if (del) E_FREE_FUNC(Man->add, ecore_event_handler_del);
 }
 
 static void
@@ -160,10 +159,13 @@ _gadman_desktop_menu_cb(void *data EINA_UNUSED, E_Menu *m, E_Menu_Item *mi EINA_
         if (gc->zone == m->zone)
           {
              e_int_gadcon_config_hook(gc, _("Desktop Gadgets"), E_GADCON_SITE_DESKTOP);
-             if (!Man->add)
-               Man->add = ecore_event_handler_add(E_EVENT_GADCON_CLIENT_ADD, (Ecore_Event_Handler_Cb)gadman_gadget_add_handler, NULL);
-             Man->waiting = eina_list_append(Man->waiting, gc);
-             e_object_del_attach_func_set(E_OBJECT(gc->config_dialog), _cb_config_del);
+             if (gc->config_dialog)
+               {
+                  if (!Man->add)
+                    Man->add = ecore_event_handler_add(E_EVENT_GADCON_CLIENT_ADD, (Ecore_Event_Handler_Cb)gadman_gadget_add_handler, NULL);
+                  Man->waiting = eina_list_append(Man->waiting, gc);
+                  e_object_del_attach_func_set(E_OBJECT(gc->config_dialog), _cb_config_del);
+               }
              break;
           }
      }
@@ -177,7 +179,7 @@ _gadman_menu_insert_get(E_Menu *menu)
 
    EINA_LIST_FOREACH(menu->items, l, mi)
      {
-        if (!strcmp(mi->label, _("Change Wallpaper")))
+        if ((mi->label) && (!strcmp(mi->label, _("Change Wallpaper"))))
           return prev_mi;
         prev_mi = mi;
      }
@@ -192,7 +194,7 @@ _gadman_desktop_menu(void *d EINA_UNUSED, E_Menu *m, void *icon EINA_UNUSED)
 
    pos = _gadman_menu_insert_get(m);
    /* don't add twice */
-   if (pos->cb.func == _gadman_desktop_menu_cb) return;
+   if (pos && (pos->cb.func == _gadman_desktop_menu_cb)) return;
 
    mi = e_menu_item_new_relative(m, pos);
    e_menu_item_label_set(mi, _("Change Gadgets"));
@@ -235,8 +237,9 @@ gadman_gadget_add_handler(void *d EINA_UNUSED, int type EINA_UNUSED, E_Event_Gad
      return ECORE_CALLBACK_RENEW;
    if ((ev->gcc->gadcon->new_gcc) && (ev->gcc->gadcon->new_gcc == ev->gcc))
      return ECORE_CALLBACK_RENEW;
-   ev->gcc->cf->style = eina_stringshare_add(ev->gcc->client_class->default_style ?: E_GADCON_CLIENT_STYLE_INSET);
-   ev->gcc->style = eina_stringshare_ref(ev->gcc->cf->style);
+   eina_stringshare_replace(&ev->gcc->cf->style,
+                            ev->gcc->client_class->default_style ?: E_GADCON_CLIENT_STYLE_INSET);
+   eina_stringshare_replace(&ev->gcc->style, ev->gcc->cf->style);
    ev->gcc->cf->geom.pos_x = DEFAULT_POS_X;
    ev->gcc->cf->geom.pos_y = DEFAULT_POS_Y;
    ev->gcc->cf->geom.size_w = DEFAULT_SIZE_W;
