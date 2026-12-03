@@ -131,7 +131,7 @@ _backlight_win_key_down_cb(void *data, Ecore_Event_Key *ev)
 
         EINA_LIST_FOREACH(e_bindings->key_bindings, l, binding)
           {
-             if (binding->action && strcmp(binding->action, "backlight")) continue;
+             if ((!binding->action) || strcmp(binding->action, "backlight")) continue;
 
              mod = 0;
 
@@ -221,7 +221,13 @@ _backlight_popup_new(Instance *inst)
 static void
 _backlight_popup_free(Instance *inst)
 {
-   E_FREE_FUNC(inst->popup, e_object_del);
+   E_Gadcon_Popup *p;
+
+   if (!inst) return;
+   E_FREE_FUNC(inst->popup_timer, ecore_timer_del);
+   p = inst->popup;
+   inst->popup = NULL;
+   if (p) e_object_del(E_OBJECT(p));
 }
 
 static void
@@ -383,9 +389,8 @@ _backlight_popup_timer_cb(void *data)
    Instance *inst;
    inst = data;
 
-   if (inst->popup)
-      _backlight_popup_del_cb(inst->popup);
    inst->popup_timer = NULL;
+   _backlight_popup_free(inst);
 
    return ECORE_CALLBACK_CANCEL;
 }
@@ -395,16 +400,17 @@ _backlight_popup_timer_new(Instance *inst)
 {
    if (inst->popup)
      {
+        e_widget_slider_value_double_set(inst->o_slider, inst->val);
         if (inst->popup_timer)
           {
              ecore_timer_del(inst->popup_timer);
-             e_widget_slider_value_double_set(inst->o_slider, inst->val);
              inst->popup_timer = ecore_timer_loop_add(1.0, _backlight_popup_timer_cb, inst);
           }
      }
    else
      {
         _backlight_popup_new(inst);
+        E_FREE_FUNC(inst->popup_timer, ecore_timer_del);
         inst->popup_timer = ecore_timer_loop_add(1.0, _backlight_popup_timer_cb, inst);
      }
 }
