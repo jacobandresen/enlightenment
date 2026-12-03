@@ -4023,11 +4023,33 @@ _e_comp_wl_output_free(E_Comp_Wl_Output *output)
    free(output);
 }
 
+typedef struct
+{
+   E_Comp_Wl_Output *output;
+   Ecore_Timer *timer;
+} E_Comp_Wl_Output_Destroy;
+
+static Eina_List *output_destroy_pending = NULL;
+static Ecore_Timer *screensaver_eval_timer = NULL;
+static Ecore_Timer *screensaver_idle_timer = NULL;
+
 /* internal functions */
 EINTERN void
 e_comp_wl_shutdown(void)
 {
    E_Comp_Wl_Output *output;
+   E_Comp_Wl_Output_Destroy *od;
+
+   E_FREE_FUNC(screensaver_eval_timer, ecore_timer_del);
+   E_FREE_FUNC(screensaver_idle_timer, ecore_timer_del);
+
+   EINA_LIST_FREE(output_destroy_pending, od)
+     {
+        E_FREE_FUNC(od->timer, ecore_timer_del);
+        if (od->output->global) wl_global_destroy(od->output->global);
+        _e_comp_wl_output_free(od->output);
+        free(od);
+     }
 
    EINA_LIST_FREE(e_comp_wl->outputs, output)
      _e_comp_wl_output_free(output);
@@ -4043,7 +4065,7 @@ e_comp_wl_shutdown(void)
    /*        EINA_INLIST_CONTAINER_GET(e_comp_wl->wl.globals, Ecore_Wl_Global); */
 
    /*      e_comp_wl->wl.globals = */
-   /*        eina_inlist_remove(e_comp_wl->wl.globals, e_comp_wl->wl.globals); */
+   /*        eina_list_remove(e_comp_wl->wl.globals, e_comp_wl->wl.globals); */
 
    /*      free(global->interface); */
    /*      free(global); */
@@ -4063,6 +4085,8 @@ e_comp_wl_shutdown(void)
    /* free allocated data structure */
    free(e_comp_wl->extensions);
    free(e_comp_wl);
+   e_comp_wl = NULL;
+   if (e_comp) e_comp->wl_comp_data = NULL;
 }
 
 EINTERN struct wl_resource *
@@ -4358,10 +4382,12 @@ e_comp_wl_output_init(const char *id, const char *make, const char *model,
 static Eina_Bool
 _e_comp_wl_output_destroy_cb(void *data)
 {
-   E_Comp_Wl_Output *output = data;
+   E_Comp_Wl_Output_Destroy *od = data;
 
-   wl_global_destroy(output->global);
-   _e_comp_wl_output_free(output);
+   output_destroy_pending = eina_list_remove(output_destroy_pending, od);
+   if (od->output->global) wl_global_destroy(od->output->global);
+   _e_comp_wl_output_free(od->output);
+   free(od);
    return ECORE_CALLBACK_CANCEL;
 }
 
@@ -4369,6 +4395,7 @@ E_API void
 e_comp_wl_output_remove(const char *id)
 {
    E_Comp_Wl_Output *output;
+   E_Comp_Wl_Output_Destroy *od;
    E_Zone *zone;
    Eina_List *l;
 
@@ -4377,8 +4404,21 @@ e_comp_wl_output_remove(const char *id)
    e_comp_wl->outputs = eina_list_remove(e_comp_wl->outputs, output);
    EINA_LIST_FOREACH(e_comp->zones, l, zone)
      if (zone->output == output) zone->output = NULL;
-   wl_global_remove(output->global);
-   ecore_timer_loop_add(5.0, _e_comp_wl_output_destroy_cb, output);
+   if (output->global) wl_global_remove(output->global);
+   od = E_NEW(E_Comp_Wl_Output_Destroy, 1);
+   if (od)
+     {
+        od->output = output;
+        od->timer = ecore_timer_loop_add(5.0, _e_comp_wl_output_destroy_cb, od);
+        if (od->timer)
+          {
+             output_destroy_pending = eina_list_append(output_destroy_pending, od);
+             return;
+          }
+        free(od);
+     }
+   if (output->global) wl_global_destroy(output->global);
+   _e_comp_wl_output_free(output);
 }
 
 /* Set while e_comp_wl_key_inject runs, to keep a key out of the grab it
@@ -4436,7 +4476,7 @@ e_comp_wl_key_down(Ecore_Event_Key *ev, E_Client *ec)
        (!e_menu_is_active()))
      {
         if (!ec) ec = e_client_focused_get();
-        if (ec && ec->comp_data->surface && e_comp_wl->kbd.focused)
+        if (ec && ec->comp_data && ec->comp_data->surface && e_comp_wl->kbd.focused)
           {
              struct wl_resource *res;
              Eina_List *l;
@@ -4564,21 +4604,23 @@ e_comp_wl_evas_handle_mouse_button(E_Client *ec, uint32_t timestamp, uint32_t bu
         break;
      }
 
+   if (button_id >= 32) return EINA_FALSE;
+
    if (state == WL_POINTER_BUTTON_STATE_PRESSED)
      {
-        e_comp_wl->ptr.button_mask |= 1 << button_id;
+        e_comp_wl->ptr.button_mask |= 1u << button_id;
         state_serial = &e_comp_wl->ptr.serial[0];
      }
    else
      {
         /* reject release events if button is not pressed */
-        if (!(e_comp_wl->ptr.button_mask & (1 << button_id))) return EINA_FALSE;
-        e_comp_wl->ptr.button_mask &= ~(1 << button_id);
+        if (!(e_comp_wl->ptr.button_mask & (1u << button_id))) return EINA_FALSE;
+        e_comp_wl->ptr.button_mask &= ~(1u << button_id);
         state_serial = &e_comp_wl->ptr.serial[1];
      }
    e_comp_wl->ptr.button = btn;
 
-   if (!ec->comp_data->surface) return EINA_FALSE;
+   if ((!ec->comp_data) || (!ec->comp_data->surface)) return EINA_FALSE;
 
    if (!eina_list_count(e_comp_wl->ptr.resources))
      return EINA_TRUE;
@@ -4610,11 +4652,14 @@ _e_comp_wl_grab_clients_dismiss_all(void)
    E_Client *gec;
    E_Comp_Wl_Grab_End_Cb grabcb;
 
-   EINA_LIST_FREE(grab_clients, gec)
+   while (grab_clients)
      {
+        gec = eina_list_data_get(grab_clients);
         grabcb = eina_list_data_get(grab_cbs);
-        if (grabcb) grabcb(gec);
+        grab_clients = eina_list_remove_list(grab_clients, grab_clients);
         grab_cbs = eina_list_remove_list(grab_cbs, grab_cbs);
+        if (gec->comp_data) gec->comp_data->grab = 0;
+        if (grabcb) grabcb(gec);
      }
 }
 
@@ -4654,9 +4699,10 @@ e_comp_wl_grab_client_del(E_Client *ec, Eina_Bool dismiss)
         if (gec != ec) continue;
         ll = eina_list_nth_list(grab_cbs, n);
         cb = eina_list_data_get(ll);
-        if (dismiss && cb) cb(gec);
         grab_cbs = eina_list_remove_list(grab_cbs, ll);
         grab_clients = eina_list_remove_list(grab_clients, l);
+        if (gec->comp_data) gec->comp_data->grab = 0;
+        if (dismiss && cb) cb(gec);
         break;
      }
    if (!grab_clients)
@@ -4668,6 +4714,7 @@ e_comp_wl_client_is_grabbed(const E_Client *ec)
 {
    EINA_SAFETY_ON_NULL_RETURN_VAL(ec, EINA_FALSE);
    if (e_object_is_del(E_OBJECT(ec))) return EINA_FALSE;
+   if (!ec->comp_data) return EINA_FALSE;
    return ec->comp_data->grab && evas_object_visible_get(ec->frame);
 }
 
@@ -4732,8 +4779,6 @@ e_comp_wl_grab_client_mouse_button(const Ecore_Event_Mouse_Button *ev)
 
 static Eina_Bool saver_inhibit = EINA_FALSE;
 static Eina_Bool saver_on = EINA_FALSE;
-static Ecore_Timer *screensaver_eval_timer = NULL;
-static Ecore_Timer *screensaver_idle_timer = NULL;
 
 static Eina_Bool
 _e_comp_wl_screensaver_eval_cb(void *d EINA_UNUSED)
@@ -4818,7 +4863,8 @@ _e_comp_wl_screensaver_off()
 {
    const char *s;
 
-   e_pointer_grab_set(e_comp->pointer, EINA_FALSE);
+   if (e_comp->pointer)
+     e_pointer_grab_set(e_comp->pointer, EINA_FALSE);
    if ((!e_comp->pointer) || (!e_comp->pointer->o_ptr)) return ECORE_CALLBACK_RENEW;
    s = edje_object_data_get(e_comp->pointer->o_ptr, "can_suspend");
 
