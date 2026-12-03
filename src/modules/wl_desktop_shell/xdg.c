@@ -944,6 +944,7 @@ static void
 _e_xdg_toplevel_cb_fullscreen_set(struct wl_client *client EINA_UNUSED, struct wl_resource *resource, struct wl_resource *output_resource)
 {
    E_Client *ec;
+   E_Zone *target_zone;
 
    /* get the client for this resource */
    if (!(ec = wl_resource_get_user_data(resource)))
@@ -953,8 +954,11 @@ _e_xdg_toplevel_cb_fullscreen_set(struct wl_client *client EINA_UNUSED, struct w
                                "No Client For Shell Surface");
         return;
      }
+   if (e_object_is_del(E_OBJECT(ec))) return;
 
    if (ec->lock_user_fullscreen) return;
+   target_zone = ec->zone;
+   ec->comp_data->shell.set.fs_zone = ec->zone->id;
    /* The wl_output of a removed output has no data, and names no zone. */
    if ((output_resource) && (wl_resource_get_user_data(output_resource)))
      {
@@ -963,11 +967,13 @@ _e_xdg_toplevel_cb_fullscreen_set(struct wl_client *client EINA_UNUSED, struct w
         E_Comp_Wl_Output *wlo = wl_resource_get_user_data(output_resource);
         EINA_LIST_FOREACH(e_comp->zones, l, zone)
           if (zone->output == wlo)
-            ec->comp_data->shell.set.fs_zone = zone->id;
+            {
+               ec->comp_data->shell.set.fs_zone = zone->id;
+               target_zone = zone;
+               break;
+            }
      }
-   else
-     ec->comp_data->shell.set.fs_zone = ec->zone->id;
-   _xdg_shell_surface_send_configure(resource, 1, !!ec->maximized || ec->comp_data->max, 0, ec->zone->w, ec->zone->h);
+   _xdg_shell_surface_send_configure(resource, 1, !!ec->maximized || ec->comp_data->max, 0, target_zone->w, target_zone->h);
 }
 
 static void
