@@ -65,9 +65,9 @@ _memory_total(void)
           {
              char *p, *t;
              p = strchr(line, ':') + 1;
-             while (isspace(*p)) p++;
+             while (isspace((unsigned char)*p)) p++;
              t = strtok(p, " ");
-             _mem_total = atoll(t) * 1024;
+             if (t) _mem_total = atoll(t) * 1024;
              break;
           }
      }
@@ -384,7 +384,8 @@ _proc_stats_client_gone(Proc_Stats_Client *client)
      {
         if (client->ec == ec)
           {
-             if (!edje_object_part_exists(ec->frame_object, "e.procstats.swallow"))
+             if ((!ec->frame_object) ||
+                 (!edje_object_part_exists(ec->frame_object, "e.procstats.swallow")))
                return 1;
 
              if (ec->frame_object != client->frame_obj)
@@ -465,11 +466,14 @@ _proc_stats_client_display_update(Proc_Stats_Client *client)
 
    if (!client->cpu_time_prev) client->cpu_time_prev = client->cpu_time;
 
+   int ncpu = _cpu_count();
+
+   if (ncpu < 1) ncpu = 1;
    msg = malloc(sizeof(Edje_Message_Int_Set) + (sizeof(int) * 4));
    EINA_SAFETY_ON_NULL_RETURN(msg);
    msg->count = 5;
    msg->val[0] = eina_cpu_count();
-   msg->val[1] = ((client->cpu_time - client->cpu_time_prev) / POLL_INTERVAL) / _cpu_count();
+   msg->val[1] = ((client->cpu_time - client->cpu_time_prev) / POLL_INTERVAL) / ncpu;
    msg->val[2] = (int) (_mem_total / 4096);
    msg->val[3] = (int) (client->mem_size / 4096);
    msg->val[4] = 0;
@@ -481,7 +485,7 @@ _proc_stats_client_display_update(Proc_Stats_Client *client)
 
    pb = evas_object_data_get(client->popup, "pb_cpu");
 
-   val = ((client->cpu_time - client->cpu_time_prev) / POLL_INTERVAL) / _cpu_count();
+   val = ((client->cpu_time - client->cpu_time_prev) / POLL_INTERVAL) / ncpu;
    elm_progressbar_value_set(pb, val / 100.0);
 
    buf = eina_strbuf_new();
@@ -527,16 +531,23 @@ _proc_stats_client_update(Eina_List *procs, Proc_Stats_Client *client)
 }
 
 static void
-_proc_stats_thread_feedback_cb(void *data, Ecore_Thread *thread EINA_UNUSED, void *msgdata)
+_proc_stats_thread_feedback_cb(void *data EINA_UNUSED, Ecore_Thread *thread EINA_UNUSED, void *msgdata)
 {
    Proc_Stats_Module *module;
-   Eina_List *procs, *l;
+   Eina_List *procs, *l, *l_next;
    E_Client *ec;
    Proc_Info *proc;
    Proc_Stats_Client *client;
 
-   module = data;
+   module = _this_module;
    procs = msgdata;
+
+   if (!module)
+     {
+        EINA_LIST_FREE(procs, proc)
+          proc_info_free(proc);
+        return;
+     }
 
    EINA_LIST_FOREACH(e_comp->clients, l, ec)
      {
@@ -544,7 +555,7 @@ _proc_stats_thread_feedback_cb(void *data, Ecore_Thread *thread EINA_UNUSED, voi
           _proc_stats_client_add(ec);
      }
 
-   EINA_LIST_FOREACH(module->clients, l, client)
+   EINA_LIST_FOREACH_SAFE(module->clients, l, l_next, client)
      {
         if (_proc_stats_client_gone(client))
           _proc_stats_client_remove(client);
@@ -559,18 +570,17 @@ _proc_stats_thread_feedback_cb(void *data, Ecore_Thread *thread EINA_UNUSED, voi
 static void
 _proc_stats_thread(void *data, Ecore_Thread *thread)
 {
-   Proc_Stats_Module *module = data;
+   int poll_interval = (int)(intptr_t)data;
 
    while (!ecore_thread_check(thread))
      {
         Eina_List *procs = proc_info_all_children_get();
         ecore_thread_feedback(thread, procs);
-        for (int i = 0; i < 8 * module->poll_interval; i++)
+        for (int i = 0; i < 8 * poll_interval; i++)
           {
              if (ecore_thread_check(thread))
                return;
              usleep(125000);
-             // e_powersave_sleeper_sleep(module->sleeper, module->poll_interval, EINA_TRUE);
           }
      }
 }
@@ -605,7 +615,8 @@ e_modapi_init(E_Module *m)
 
    module->thread = ecore_thread_feedback_run(_proc_stats_thread,
                                               _proc_stats_thread_feedback_cb,
-                                              NULL, NULL, module, 1);
+                                              NULL, NULL,
+                                              (void *)(intptr_t)module->poll_interval, 1);
    return 1;
 }
 
@@ -616,7 +627,10 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
    Ecore_Event_Handler *h;
    Proc_Stats_Module *module = _this_module;
 
-   ecore_thread_cancel(module->thread);
+   if (!module) return 1;
+   _this_module = NULL;
+   if (module->thread)
+     ecore_thread_cancel(module->thread);
 
    //e_powersave_sleeper_free(module->sleeper);
 
@@ -627,7 +641,6 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
      _proc_stats_client_del(client);
 
    free(module);
-   _this_module = NULL;
 
    return 1;
 }
