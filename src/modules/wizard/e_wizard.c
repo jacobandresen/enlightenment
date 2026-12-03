@@ -33,6 +33,7 @@ static Eina_Bool need_xdg_icons = EINA_FALSE;
 
 static Ecore_Timer *next_timer = NULL;
 static Ecore_Timer *next_xdg_timer = NULL;
+static Eina_Bool _wizard_grabbed = EINA_FALSE;
 
 EINTERN int
 wizard_init(void)
@@ -48,7 +49,8 @@ wizard_init(void)
           pops = eina_list_append(pops, _wizard_extra_new(zone));
      }
 
-   e_comp_grab_input(1, 1);
+   if (e_comp_grab_input(1, 1))
+     _wizard_grabbed = EINA_TRUE;
 
    E_LIST_HANDLER_APPEND(handlers, EFREET_EVENT_DESKTOP_CACHE_BUILD,
                          _wizard_cb_desktops_update, NULL);
@@ -72,6 +74,11 @@ wizard_shutdown(void)
    next_timer = NULL;
    if (next_xdg_timer) ecore_timer_del(next_xdg_timer);
    next_xdg_timer = NULL;
+   if (_wizard_grabbed)
+     {
+        e_comp_ungrab_input(1, 1);
+        _wizard_grabbed = EINA_FALSE;
+     }
    E_FREE_LIST(handlers, ecore_event_handler_del);
    return 1;
 }
