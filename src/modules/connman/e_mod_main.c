@@ -57,12 +57,15 @@ _econnman_service_new_icon(struct Connman_Service *cs, Evas *evas)
         void *security;
 
         iter = eina_array_iterator_new(cs->security);
-        while (eina_iterator_next(iter, &security))
+        if (iter)
           {
-             snprintf(buf, sizeof(buf), "e,security,%s", (const char *)security);
-             edje_object_signal_emit(icon, buf, "e");
+             while (eina_iterator_next(iter, &security))
+               {
+                  snprintf(buf, sizeof(buf), "e,security,%s", (const char *)security);
+                  edje_object_signal_emit(icon, buf, "e");
+               }
+             eina_iterator_free(iter);
           }
-        eina_iterator_free(iter);
      }
 
    /* Set frequency band label */
@@ -164,10 +167,9 @@ _econnman_disconnect_cb(void *data, const char *error)
 {
    const char *path = data;
 
-   if (error == NULL)
-     return;
-
-   ERR("Could not disconnect %s: %s", path, error);
+   if (error != NULL)
+     ERR("Could not disconnect %s: %s", path ?: "", error);
+   eina_stringshare_del(path);
 }
 
 static void
@@ -175,17 +177,16 @@ _econnman_connect_cb(void *data, const char *error)
 {
    const char *path = data;
 
-   if (error == NULL)
-     return;
-
-   ERR("Could not connect %s: %s", path, error);
+   if (error != NULL)
+     ERR("Could not connect %s: %s", path ?: "", error);
+   eina_stringshare_del(path);
 }
 
 static void
 _econnman_popup_selected_cb(void *data)
 {
    E_Connman_Instance *inst = data;
-   const char *path;
+   const char *path, *path_copy;
    struct Connman_Service *cs;
 
    path = e_widget_ilist_selected_value_get(inst->ui.popup.list);
@@ -196,17 +197,20 @@ _econnman_popup_selected_cb(void *data)
    if (!cs)
      return;
 
+   path_copy = eina_stringshare_add(path);
    switch (cs->state)
      {
       case CONNMAN_STATE_READY:
       case CONNMAN_STATE_ONLINE:
          INF("Disconnect %s", path);
-         econnman_service_disconnect(cs, _econnman_disconnect_cb,
-                                     (void *) path);
+         if (!econnman_service_disconnect(cs, _econnman_disconnect_cb,
+                                          (void *) path_copy))
+           eina_stringshare_del(path_copy);
          break;
       default:
          INF("Connect %s", path);
-         econnman_service_connect(cs, _econnman_connect_cb, (void *) path);
+         if (!econnman_service_connect(cs, _econnman_connect_cb, (void *) path_copy))
+           eina_stringshare_del(path_copy);
          break;
      }
 }
@@ -770,11 +774,13 @@ e_modapi_shutdown(E_Module *m)
    if (!ctxt)
      return 0;
 
-   e_connman_system_shutdown();
-
+   if (ctxt->conf_dialog)
+     e_object_del(E_OBJECT(ctxt->conf_dialog));
    _econnman_instances_free(ctxt);
    _econnman_configure_registry_unregister();
    e_gadcon_provider_unregister(&_gc_class);
+
+   e_connman_system_shutdown();
 
    E_FREE(ctxt);
    connman_mod = NULL;

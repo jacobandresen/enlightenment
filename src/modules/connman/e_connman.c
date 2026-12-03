@@ -427,6 +427,11 @@ bool econnman_service_connect(struct Connman_Service *cs,
    cs->pending.connect = eldbus_proxy_call(cs->service_iface, "Connect",
                                           _service_connection_cb, cd,
                                           CONNMAN_CONNECTION_TIMEOUT, "");
+   if (!cs->pending.connect)
+     {
+        free(cd);
+        return false;
+     }
    return true;
 
 fail:
@@ -457,6 +462,11 @@ bool econnman_service_disconnect(struct Connman_Service *cs,
    cs->pending.disconnect = eldbus_proxy_call(cs->service_iface, "Disconnect",
                                           _service_connection_cb, cd,
                                           -1, "");
+   if (!cs->pending.disconnect)
+     {
+        free(cd);
+        return false;
+     }
    return true;
 
 fail:
@@ -487,6 +497,11 @@ bool econnman_service_remove(struct Connman_Service *cs,
    cs->pending.remov = eldbus_proxy_call(cs->service_iface, "Remove",
                                          _service_connection_cb, cd,
                                          -1, "");
+   if (!cs->pending.remov)
+     {
+        free(cd);
+        return false;
+     }
    return true;
 
 fail:
