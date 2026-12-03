@@ -65,6 +65,8 @@ e_desklock_shutdown(void)
    E_Config_Desklock_Background *bg;
 
    desklock_ifaces = eina_list_free(desklock_ifaces);
+   show_hooks = eina_list_free(show_hooks);
+   hide_hooks = eina_list_free(hide_hooks);
    if (!x_fatal)
      e_desklock_hide();
 
@@ -95,14 +97,15 @@ e_desklock_user_wallpaper_get(E_Zone *zone)
    const Eina_List *l;
    E_Desk *desk;
 
-   desk = e_desk_current_get(zone);
-   EINA_LIST_FOREACH(e_config->desktop_backgrounds, l, cdbg)
-     {
-        if ((cdbg->zone > -1) && (cdbg->zone != (int)zone->num)) continue;
-        if ((cdbg->desk_x > -1) && (cdbg->desk_x != desk->x)) continue;
-        if ((cdbg->desk_y > -1) && (cdbg->desk_y != desk->y)) continue;
-        if (cdbg->file) return cdbg->file;
-     }
+   desk = zone ? e_desk_current_get(zone) : NULL;
+   if (zone && desk)
+     EINA_LIST_FOREACH(e_config->desktop_backgrounds, l, cdbg)
+       {
+          if ((cdbg->zone > -1) && (cdbg->zone != (int)zone->num)) continue;
+          if ((cdbg->desk_x > -1) && (cdbg->desk_x != desk->x)) continue;
+          if ((cdbg->desk_y > -1) && (cdbg->desk_y != desk->y)) continue;
+          if (cdbg->file) return cdbg->file;
+       }
 
    if (e_config->desktop_default_background)
      return e_config->desktop_default_background;
@@ -303,13 +306,14 @@ _desklock_show_internal(Eina_Bool suspend)
    if (e_config->xkb.lock_layout)
      e_xkb_layout_set(e_config->xkb.lock_layout);
 
-   if (demo)
+   if (demo && current_iface)
      {
         if (current_iface->hide)
           current_iface->hide();
         current_iface->active = demo = EINA_FALSE;
         current_iface = NULL;
      }
+   demo = EINA_FALSE;
 
    {
       E_Desklock_Interface *iface;
@@ -346,6 +350,15 @@ _desklock_show_internal(Eina_Bool suspend)
    e_dpms_force_update();
    return 1;
 lang_fail:
+   {
+      unsigned int n;
+
+      for (n = 0; n < EINA_C_ARRAY_LENGTH(block_rects); n++)
+        {
+           E_FREE_FUNC(block_rects[n], evas_object_del);
+           block_zone[n] = EINA_FALSE;
+        }
+   }
    if (e_config->desklock_language)
      e_intl_language_set(e_config->language);
 
@@ -555,7 +568,7 @@ _e_desklock_cb_run(void *data EINA_UNUSED, int type EINA_UNUSED, void *event)
    task->desk_run = desk_run;
    tasks = eina_list_append(tasks, task);
 
-   if (!job) ecore_job_add(_e_desklock_job, NULL);
+   if (!job) job = ecore_job_add(_e_desklock_job, NULL);
 
    return ECORE_CALLBACK_PASS_ON;
 }
@@ -563,9 +576,15 @@ _e_desklock_cb_run(void *data EINA_UNUSED, int type EINA_UNUSED, void *event)
 static Eina_Bool
 _e_desklock_cb_randr(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
+   Eina_Bool was_manual;
+
    if (!_e_desklock_state) return ECORE_CALLBACK_PASS_ON;
+   was_manual = desklock_manual;
    e_desklock_hide();
-   e_desklock_show(EINA_FALSE);
+   if (was_manual)
+     e_desklock_show_manual(EINA_FALSE);
+   else
+     e_desklock_show(EINA_FALSE);
    return ECORE_CALLBACK_PASS_ON;
 }
 
