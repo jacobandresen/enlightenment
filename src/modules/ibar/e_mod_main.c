@@ -151,6 +151,7 @@ static void         _ibar_icon_menu_show(IBar_Icon *ic, Eina_Bool grab);
 static void         _ibar_icon_menu_hide(IBar_Icon *ic, Eina_Bool grab);
 static void         _ibar_cb_icon_menu_img_del(void *data, Evas *e EINA_UNUSED, Evas_Object *obj, void *event_info EINA_UNUSED);
 static void         _ibar_cb_icon_frame_del(void *data, Evas *e EINA_UNUSED, Evas_Object *obj, void *event_info EINA_UNUSED);
+static void         _ibar_go_unfocus(void);
 
 static E_Config_DD *conf_edd = NULL;
 static E_Config_DD *conf_item_edd = NULL;
@@ -462,6 +463,7 @@ _ibar_new(Evas_Object *parent, Instance *inst)
 static void
 _ibar_free(IBar *b)
 {
+   if (b->focused) _ibar_go_unfocus();
    _ibar_empty(b);
    evas_object_del(b->o_box);
    evas_object_del(b->o_outerbox);
@@ -2660,7 +2662,7 @@ _ibar_go_focus(void)
 {
    IBar *b;
 
-   if (_ibar_focus_win) return;
+   if (_ibar_key_down_handler) return;
    b = _ibar_manager_find();
    if (!b) return;
    if (!e_comp_grab_input(0, 1)) return;
@@ -2675,7 +2677,7 @@ _ibar_go_unfocus(void)
 {
    IBar *b;
 
-   if (!_ibar_focus_win) return;
+   if (!_ibar_key_down_handler) return;
    b = _ibar_focused_find();
    if (b) _ibar_unfocus(b);
    e_comp_ungrab_input(0, 1);
