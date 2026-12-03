@@ -44,6 +44,7 @@ _desklock_cb(void *data, int type EINA_UNUSED, void *ev)
    E_Music_Control_Module_Context *ctxt = data;
    E_Event_Desklock *event = ev;
 
+   if (!ctxt->mpris2_player) return ECORE_CALLBACK_PASS_ON;
    // Lock with music on. Pause it
    if (event->on && ctxt->playing)
      {
@@ -66,9 +67,13 @@ _desklock_cb(void *data, int type EINA_UNUSED, void *ev)
 static void
 _music_control(E_Object *obj EINA_UNUSED, const char *params)
 {
-   E_Music_Control_Module_Context *ctxt = music_control_mod->data;
-   EINA_SAFETY_ON_NULL_RETURN(music_control_mod->data);
+   E_Music_Control_Module_Context *ctxt;
+
+   EINA_SAFETY_ON_NULL_RETURN(music_control_mod);
+   ctxt = music_control_mod->data;
+   EINA_SAFETY_ON_NULL_RETURN(ctxt);
    EINA_SAFETY_ON_NULL_RETURN(params);
+   if (!ctxt->mpris2_player) return;
 
    if (!strcmp(params, "play")) //legacy compatibility - this should probebly be called playpause
      media_player2_player_play_pause_call(ctxt->mpris2_player);
@@ -126,11 +131,15 @@ static void
 _actions_unregister(E_Music_Control_Module_Context *ctxt)
 {
    if (!ctxt->actions_set) return;
-   e_action_predef_name_del(ACTION_NEXT_NAME, ACTION_NEXT);
+   e_action_predef_name_del(_e_music_control_Name, ACTION_NEXT_NAME);
    e_action_del(ACTION_NEXT);
-   e_action_predef_name_del(ACTION_PLAY_PAUSE_NAME, ACTION_PLAY_PAUSE);
+   e_action_predef_name_del(_e_music_control_Name, ACTION_PLAY_PAUSE_NAME);
    e_action_del(ACTION_PLAY_PAUSE);
-   e_action_predef_name_del(ACTION_PREVIOUS_NAME, ACTION_PREVIOUS);
+   e_action_predef_name_del(_e_music_control_Name, ACTION_PAUSE_NAME);
+   e_action_del(ACTION_PAUSE);
+   e_action_predef_name_del(_e_music_control_Name, ACTION_PLAY_NAME);
+   e_action_del(ACTION_PLAY);
+   e_action_predef_name_del(_e_music_control_Name, ACTION_PREVIOUS_NAME);
    e_action_del(ACTION_PREVIOUS);
    ctxt->actions_set = EINA_FALSE;
 }

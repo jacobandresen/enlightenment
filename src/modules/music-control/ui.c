@@ -151,6 +151,7 @@ _btn_clicked(void *data, Evas_Object *obj EINA_UNUSED,
 {
   E_Music_Control_Instance *inst = data;
 
+  if (!inst->ctxt->mpris2_player) return;
   if (!strcmp(source, "play"))
     media_player2_player_play_pause_call(inst->ctxt->mpris2_player);
   else if (!strcmp(source, "next"))
@@ -168,7 +169,8 @@ _label_clicked(void *data, Evas_Object *obj EINA_UNUSED,
 
   music_control_popup_del(inst);
   music_control_launch(inst);
-  mpris_media_player2_raise_call(inst->ctxt->mrpis2);
+  if (inst->ctxt->mrpis2)
+    mpris_media_player2_raise_call(inst->ctxt->mrpis2);
 }
 
 static void
@@ -223,7 +225,12 @@ _popup_new(E_Music_Control_Instance *inst)
 void
 music_control_popup_del(E_Music_Control_Instance *inst)
 {
-  E_FREE_FUNC(inst->popup, e_object_del);
+  E_Gadcon_Popup *p;
+
+  if (!inst || !inst->popup) return;
+  p = inst->popup;
+  inst->popup = NULL;
+  e_object_del(E_OBJECT(p));
 }
 
 struct _E_Config_Dialog_Data
