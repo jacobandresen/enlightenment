@@ -54,7 +54,7 @@ _create_data(E_Config_Dialog *cfd EINA_UNUSED)
 static void
 _fill_data(E_Config_Dialog_Data *cfdata EINA_UNUSED)
 {
-   if (e_config->default_system_menu)
+   if ((e_config->default_system_menu) && (e_config->default_system_menu[0]))
      cfdata->default_system_menu =
      eina_stringshare_add(e_config->default_system_menu);
    else
@@ -121,8 +121,7 @@ get_menus(Eina_List **menus)
      };
    int i, newdir;
 
-   e_user_homedir_concat(buf, sizeof(buf), ".config");
-   check_menu_dir(buf, menus);
+   check_menu_dir(efreet_config_home_get(), menus);
 
    for (i = 0; dirs[i]; i++) check_menu_dir(dirs[i], menus);
 
@@ -161,14 +160,15 @@ _create_menus_list(Evas *evas, E_Config_Dialog_Data *cfdata)
         label = file;
         tlabel = NULL;
         tdesc = NULL;
-        e_user_homedir_concat(buf, sizeof(buf),
-                              ".config/menus/applications.menu");
+        snprintf(buf, sizeof(buf), "%s/menus/applications.menu",
+                 efreet_config_home_get());
         snprintf(buf2, sizeof(buf2), "%s/etc/xdg/menus/e-applications.menu",
                  e_prefix_get());
         if (!strcmp("/etc/xdg/menus/applications.menu", file))
           {
              label = _("System Default");
-             if (!cfdata->default_system_menu) sel = i;
+             if ((!cfdata->default_system_menu) && (!ecore_file_exists(buf)))
+               sel = i;
           }
         else if (!strcmp(buf2, file))
           {
@@ -181,10 +181,10 @@ _create_menus_list(Evas *evas, E_Config_Dialog_Data *cfdata)
         else if (!strcmp(buf, file))
           {
              label = _("Personal Default");
-             if (cfdata->default_system_menu)
-               {
-                  if (!strcmp(cfdata->default_system_menu, file)) sel = i;
-               }
+             if (!cfdata->default_system_menu)
+               sel = i;
+             else if (!strcmp(cfdata->default_system_menu, file))
+               sel = i;
           }
         else
           {
@@ -357,6 +357,8 @@ _basic_apply(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
           eina_stringshare_del(e_config->default_system_menu);
         e_config->default_system_menu = NULL;
      }
+   e_order_menu_update();
+   e_int_menus_cache_clear();
    e_config_save_queue();
    return 1;
 }
