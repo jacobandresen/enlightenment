@@ -169,7 +169,12 @@ _cb_context_show(void *data,
 static void
 _clipboard_popup_free(Instance *inst)
 {
-  E_FREE_FUNC(inst->popup, e_object_del);
+  E_Gadcon_Popup *p;
+
+  if (!inst || !inst->popup) return;
+  p = inst->popup;
+  inst->popup = NULL;
+  e_object_del(E_OBJECT(p));
 }
 
 static void
@@ -282,10 +287,11 @@ _cb_sel(void *data, Evas_Object *obj EINA_UNUSED, void *event_info)
   int idx = elm_genlist_item_index_get(event_info); // event_info is item
   Config_Item *cd;
 
-  if (idx < 0) return;
+  if (idx <= 0) return;
   cd = eina_list_nth(cfg->items, idx - 1);
-  if (cd) elm_cnp_selection_set(mod.ewin, ELM_SEL_TYPE_CLIPBOARD,
-                                cd->type, cd->str, strlen(cd->str));
+  if (cd && mod.ewin)
+    elm_cnp_selection_set(mod.ewin, ELM_SEL_TYPE_CLIPBOARD,
+                          cd->type, cd->str, strlen(cd->str));
   _clipboard_popup_free(inst);
 }
 
@@ -389,7 +395,8 @@ _clear_history(void)
 {
   if (!cfg) return;
   if (cfg->items) E_FREE_LIST(cfg->items, config_clip_data_free);
-  elm_object_cnp_selection_clear(e_comp->evas, ELM_SEL_TYPE_CLIPBOARD);
+  if (mod.ewin)
+    elm_object_cnp_selection_clear(mod.ewin, ELM_SEL_TYPE_CLIPBOARD);
   e_config_save_queue();
 }
 
@@ -413,11 +420,11 @@ _cb_action_switch(E_Object *o EINA_UNUSED, const char *params)
 {
   Instance *inst;
 
-  if (!mod.instances) return;
+  if (!mod.instances || !params) return;
   inst = mod.instances->data; // just use 1st one...
   if (!strcmp(params, "float")) _clipboard_popup_new(inst);
   else if (!strcmp(params, "settings")) _cb_config_show(inst, NULL, NULL);
-  else if ((!strcmp(params, "clear")) && (cfg->items))
+  else if ((!strcmp(params, "clear")) && (cfg && cfg->items))
     _cb_clear_history(NULL, NULL);
 }
 
@@ -449,7 +456,7 @@ static void
 _clipboard_cb_elm_selection_lost(void *data EINA_UNUSED,
                                  Elm_Sel_Type selection)
 {
-  if (selection != ELM_SEL_TYPE_CLIPBOARD) return;
+  if ((selection != ELM_SEL_TYPE_CLIPBOARD) || (!mod.ewin)) return;
   elm_cnp_selection_get(mod.ewin, ELM_SEL_TYPE_CLIPBOARD,
                         ELM_SEL_FORMAT_TARGETS, _cliboard_cb_paste,
                         NULL);
@@ -461,32 +468,41 @@ _cb_sel_change_delay(void *data EINA_UNUSED)
   Eina_Bool fetch = EINA_FALSE;
 
   delay_sel_timer = NULL;
+  if ((!cfg) || (!mod.ewin)) return EINA_FALSE;
   if ((mod.sel_type == ELM_SEL_TYPE_PRIMARY) && (cfg->clip_select))
     fetch = EINA_TRUE;
   else if (mod.sel_type == ELM_SEL_TYPE_CLIPBOARD)
     fetch = EINA_TRUE;
-  if (fetch) elm_cnp_selection_get(e_comp->evas, mod.sel_type,
+  if (fetch) elm_cnp_selection_get(mod.ewin, mod.sel_type,
                                    ELM_SEL_FORMAT_TARGETS,
                                    _cliboard_cb_paste, NULL);
   return EINA_FALSE;
 }
 
 static Eina_Bool
-_clipboard_cb_event_selection(void *data EINA_UNUSED,
-                              Evas_Object *obj EINA_UNUSED,
+_clipboard_cb_event_selection(void *data,
+                              int type,
                               void *event)
 {
-  Elm_Cnp_Event_Selection_Changed *ev = event;
-
   // skip sel change event early on
   if ((ecore_time_get() - _mod_time_start) < 1.0) return EINA_TRUE;
+  if (type == ECORE_EVENT_MOUSE_BUTTON_UP)
+    {
+      if ((!cfg) || (!cfg->clip_select)) return EINA_TRUE;
+      mod.sel_type = ELM_SEL_TYPE_PRIMARY;
+    }
+  else
+    {
+      Elm_Cnp_Event_Selection_Changed *ev = event;
+      if (!ev) return EINA_TRUE;
+      mod.sel_type = ev->type;
+    }
   if (delay_sel_timer)
     {
       ecore_timer_del(delay_sel_timer);
       delay_sel_timer = NULL;
     }
   delay_sel_timer = ecore_timer_add(1.0, _cb_sel_change_delay, data);
-  mod.sel_type = ev->type;
   return EINA_TRUE;
 }
 
@@ -512,6 +528,11 @@ _cb_init_timer(void *data EINA_UNUSED)
 {
   mod.init_timer = NULL;
   mod.ewin = elm_win_add(NULL, NULL, ELM_WIN_BASIC);
+  if (mod.ewin)
+    elm_cnp_selection_loss_callback_set(mod.ewin,
+                                        ELM_SEL_TYPE_CLIPBOARD,
+                                        _clipboard_cb_elm_selection_lost,
+                                        NULL);
   return EINA_FALSE;
 }
 
@@ -537,10 +558,6 @@ e_modapi_init(E_Module *m)
                                 "edit-paste", config_clipboard_module);
   memset(&mod, 0, sizeof(mod));
   mod.init_timer = ecore_timer_add(1.0, _cb_init_timer, NULL);
-  elm_cnp_selection_loss_callback_set(e_comp->evas,
-                                      ELM_SEL_TYPE_CLIPBOARD,
-                                      _clipboard_cb_elm_selection_lost,
-                                      NULL);
   E_LIST_HANDLER_APPEND(mod.handles,
                         ECORE_EVENT_MOUSE_BUTTON_UP,
                         _clipboard_cb_event_selection,
@@ -571,8 +588,11 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
   while ((cfg->config_dialog =
           e_config_dialog_get("E", "preferences/clipboard")))
     e_object_del(E_OBJECT(cfg->config_dialog));
-  if (cfg->config_dialog) e_object_del(E_OBJECT(cfg->config_dialog));
-  E_FREE(cfg->config_dialog);
+  if (cfg->config_dialog)
+    {
+      e_object_del(E_OBJECT(cfg->config_dialog));
+      cfg->config_dialog = NULL;
+    }
   config_shutdown();
 
 noconfig:
@@ -585,8 +605,7 @@ noconfig:
       e_action_del("clipboard");
       act = NULL;
     }
-  e_gadcon_provider_unregister(&_gadcon_class);
-  if (list_itc) elm_gengrid_item_class_free(list_itc);
+  if (list_itc) elm_genlist_item_class_free(list_itc);
   list_itc = NULL;
   return 1;
 }
