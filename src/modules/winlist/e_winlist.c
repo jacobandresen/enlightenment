@@ -58,6 +58,7 @@ static E_Client *_last_client = NULL;
 static int _hold_count = 0;
 static int _hold_mod = 0;
 static E_Winlist_Activate_Type _activate_type = 0;
+static Eina_Bool _mouse_grab = EINA_FALSE;
 static Eina_List *_handlers = NULL;
 static Ecore_Window _input_window = 0;
 static int _scroll_to = 0;
@@ -142,10 +143,12 @@ e_winlist_show(E_Zone *zone, E_Winlist_Filter filter)
 #endif
    if (e_comp->comp_type != E_PIXMAP_TYPE_X)
      {
-        Eina_Bool mouse_grab = EINA_FALSE;
-//        mouse_grab = EINA_TRUE;
-        if (_activate_type == E_WINLIST_ACTIVATE_TYPE_MOUSE) mouse_grab = EINA_TRUE;
-        if (!e_comp_grab_input(mouse_grab, EINA_TRUE)) return 0;
+        _mouse_grab = (_activate_type == E_WINLIST_ACTIVATE_TYPE_MOUSE);
+        if (!e_comp_grab_input(_mouse_grab, EINA_TRUE))
+          {
+             _mouse_grab = EINA_FALSE;
+             return 0;
+          }
         _input_window = e_comp->ee_win;
      }
 
@@ -155,8 +158,11 @@ e_winlist_show(E_Zone *zone, E_Winlist_Filter filter)
    e_client_focus_track_freeze();
 
 #ifndef HAVE_WAYLAND_ONLY
-   evas_event_feed_mouse_in(e_comp->evas, 0, NULL);
-   evas_event_feed_mouse_move(e_comp->evas, -1000000, -1000000, 0, NULL);
+   if (e_comp->comp_type == E_PIXMAP_TYPE_X)
+     {
+        evas_event_feed_mouse_in(e_comp->evas, 0, NULL);
+        evas_event_feed_mouse_move(e_comp->evas, -1000000, -1000000, 0, NULL);
+     }
 #endif
 
    evas_event_freeze(e_comp->evas);
@@ -366,7 +372,11 @@ e_winlist_hide(void)
           }
      }
 #endif
-   if (e_comp->comp_type == E_PIXMAP_TYPE_WL) e_comp_ungrab_input(1, 1);
+   if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
+     {
+        e_comp_ungrab_input(_mouse_grab, EINA_TRUE);
+        _mouse_grab = EINA_FALSE;
+     }
    _input_window = 0;
    if (ec)
      {
