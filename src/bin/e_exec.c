@@ -152,7 +152,7 @@ _e_exec_recent_load(void)
      {
         E_Exec_Recent_File *fl = calloc(1, sizeof(E_Exec_Recent_File));
 
-        if (!fl) free(fl);
+        if (!fl) break;
         if (!_e_exec_recent) _e_exec_recent = calloc(1, sizeof(E_Exec_Recent));
         if (!_e_exec_recent)
           {
@@ -416,6 +416,7 @@ e_exec_phony(E_Client *ec)
      }
 
    inst = E_NEW(E_Exec_Instance, 1);
+   if (!inst) return NULL;
    inst->ref = 1;
    inst->phony = 1;
    inst->desktop = ec->desktop;
@@ -590,7 +591,7 @@ _e_exec_cb_exec(void *data, Efreet_Desktop *desktop, char *exec, int remaining)
 
    launch = data;
    inst = E_NEW(E_Exec_Instance, 1);
-   if (!inst) return NULL;
+   if (!inst) goto err;
    inst->ref = 1;
 
    if (startup_id == 0)
@@ -617,34 +618,32 @@ _e_exec_cb_exec(void *data, Efreet_Desktop *desktop, char *exec, int remaining)
      {
         if (!getcwd(buf, sizeof(buf)))
           {
-             free(inst);
              e_util_dialog_show
                (_("Run Error"),
                _("Enlightenment was unable to get current directory"));
-             return NULL;
+             goto err;
           }
         if (chdir(desktop->path))
           {
-             free(inst);
              e_util_dialog_show
                (_("Run Error"),
                _("Enlightenment was unable to change to directory:<ps/>"
                  "<ps/>"
                  "%s"),
                desktop->path);
-             return NULL;
+             goto err;
           }
         exe = e_util_exe_safe_run(exec, inst);
         if (chdir(buf))
           {
+             if (exe) ecore_exe_data_set(exe, NULL);
              e_util_dialog_show
                (_("Run Error"),
                _("Enlightenment was unable to restore to directory:<ps/>"
                  "<ps/>"
                  "%s"),
                buf);
-             free(inst);
-             return NULL;
+             goto err;
           }
      }
    else if (exec)
@@ -684,25 +683,42 @@ _e_exec_cb_exec(void *data, Efreet_Desktop *desktop, char *exec, int remaining)
              size_t size = 65536, len;
 
              sb = malloc(size);
+             if (sb)
+               {
+                  snprintf(sb, size, "%s/enlightenment_open ", e_prefix_bin_get());
+                  len = strlen(sb);
+                  sb = e_util_string_append_quoted(sb, &size, &len, desktop->url);
+                  exe = e_util_exe_safe_run(sb, inst);
+                  free(sb);
+               }
+          }
+        else
+          exe = e_util_exe_safe_run(exec, inst);
+     }
+   else if ((desktop) && (desktop->url))
+     {
+        char *sb;
+        size_t size = 65536, len;
+
+        sb = malloc(size);
+        if (sb)
+          {
              snprintf(sb, size, "%s/enlightenment_open ", e_prefix_bin_get());
              len = strlen(sb);
              sb = e_util_string_append_quoted(sb, &size, &len, desktop->url);
              exe = e_util_exe_safe_run(sb, inst);
              free(sb);
           }
-        else
-          exe = e_util_exe_safe_run(exec, inst);
      }
 
    if (!exe)
      {
-        free(inst);
         e_util_dialog_show(_("Run Error"),
                            _("Enlightenment was unable to fork a child process:<ps/>"
                              "<ps/>"
                              "%s"),
-                           exec);
-        return NULL;
+                           exec ?: (desktop ? (desktop->url ?: desktop->name) : ""));
+        goto err;
      }
    /* reset env vars */
    if ((launch->launch_method) && (!desktop))
@@ -747,6 +763,17 @@ _e_exec_cb_exec(void *data, Efreet_Desktop *desktop, char *exec, int remaining)
    inst->ref++;
    ecore_event_add(E_EVENT_EXEC_NEW, inst, _e_exec_cb_exec_new_free, inst);
    return inst;
+
+err:
+   free(inst);
+   if ((!remaining) && (launch))
+     {
+        if (launch->launch_method) eina_stringshare_del(launch->launch_method);
+        if (launch->zone) e_object_unref(E_OBJECT(launch->zone));
+        free(launch);
+     }
+   free(exec);
+   return NULL;
 }
 
 static Eina_Bool

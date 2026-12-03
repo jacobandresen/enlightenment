@@ -2282,7 +2282,7 @@ _e_client_eval(E_Client *ec)
            if (ec->desktop)
              {
                if (!ec->exe_inst) e_exec_phony(ec);
-               if (!ec->exe_inst->desktop)
+               if (ec->exe_inst && !ec->exe_inst->desktop)
                  {
                    efreet_desktop_ref(ec->desktop);
                    ec->exe_inst->desktop = ec->desktop;
