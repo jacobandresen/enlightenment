@@ -222,13 +222,14 @@ _battery_history_store(Battery *bat, unsigned long long tim, int full, int mwatt
   hpos = bat->hist->history_pos;
   tprev = bat->hist->history[hpos].timepoint;
   // 10 sec resoolution
-  if ((tim - tprev) < 10) return;
+  if ((tim >= tprev) && ((tim - tprev) < 10)) return;
   // bump pos with wrap-around
   hpos = (hpos + BATTERY_HIST_MAX - 1) % BATTERY_HIST_MAX;
   bat->hist->history_pos = hpos;
   // store time and values
   bat->hist->history[hpos].timepoint = tim;
   bat->hist->history[hpos].full = full;
+  if (mwatts < 0) mwatts = 0;
   mwatts /= 100000;
   if (mwatts > 65000) mwatts = 65000;
   bat->hist->history[hpos].power_now = mwatts;
@@ -245,15 +246,17 @@ _battery_wattage_get(Battery *bat, unsigned long long timeperiod)
   const Battery_Hist_Entry *h0, *h1;
   int diff;
 
+  if (!timeperiod) return -1.0;
   h0 = _battery_history_get(bat, i);
   if ((!h0) || (h0->timepoint == 0)) return -1.0;
-  for (;;)
+  for (i = 1; i < BATTERY_HIST_MAX; i++)
     {
-      i++;
       h1 = _battery_history_get(bat, i);
       if ((!h1) || (h1->timepoint == 0)) return -1.0;
-      if ((h0->timepoint - h1->timepoint) >= timeperiod) break;
+      if ((h0->timepoint >= h1->timepoint) &&
+          ((h0->timepoint - h1->timepoint) >= timeperiod)) break;
     }
+  if (i >= BATTERY_HIST_MAX) return -1.0;
   diff = h0->full - h1->full;
   if (diff < 0) diff = -diff;
   return
@@ -264,11 +267,10 @@ _battery_wattage_get(Battery *bat, unsigned long long timeperiod)
 static void
 _battery_popup_usage_destroy(Instance *inst)
 {
-   if (inst->popup_timer) ecore_timer_del(inst->popup_timer);
+   if (!inst) return;
+   E_FREE_FUNC(inst->popup_timer, ecore_timer_del);
    E_FREE_FUNC(inst->popup, e_object_del);
-   if (inst->popup_data) E_FREE(inst->popup_data);
-   inst->popup = NULL; inst->popup_timer = NULL;
-   inst->popup_data = NULL;
+   E_FREE(inst->popup_data);
 }
 
 static void
@@ -293,15 +295,23 @@ _battery_popup_usage_content_update_cb(void *data)
 
    if (!battery_config->have_battery)
      {
+        inst->popup_timer = NULL;
         _battery_popup_usage_destroy(inst);
         return ECORE_CALLBACK_CANCEL;
      }
 
-   if (!inst->popup) return ECORE_CALLBACK_CANCEL;
+   if (!inst->popup)
+     {
+        inst->popup_timer = NULL;
+        return ECORE_CALLBACK_CANCEL;
+     }
 
    EINA_LIST_FOREACH(device_batteries, l, bat)
      {
-        _Popup_Widgets *w = &pd->widgets[i++];
+        _Popup_Widgets *w;
+
+        if ((i >= pd->n_units) || (i >= MAX_UNITS)) break;
+        w = &pd->widgets[i++];
 
         elm_progressbar_value_set(w->pb_usage, (double) bat->percent / 10000.0);
 
@@ -1098,15 +1108,15 @@ _battery_warning_popup(Instance *inst, int t, double percent)
 static Eina_Bool
 _powersave_cb_config_update(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
-   if (!battery_config->have_battery)
+   if ((!battery_config) || (!battery_config->have_battery))
      e_powersave_mode_set(E_POWERSAVE_MODE_LOW);
    else
      {
         if (battery_config->have_power)
           e_powersave_mode_set(E_POWERSAVE_MODE_LOW);
-        else if (battery_config->full > 95)
+        else if (battery_config->full > 9500)
           e_powersave_mode_set(E_POWERSAVE_MODE_MEDIUM);
-        else if (battery_config->full > 30)
+        else if (battery_config->full > 3000)
           e_powersave_mode_set(E_POWERSAVE_MODE_HIGH);
         else
           e_powersave_mode_set(E_POWERSAVE_MODE_EXTREME);
@@ -1191,7 +1201,7 @@ _battery_update(int full, int time_left, int time_full, Eina_Bool have_battery, 
               ) ||
               (
                 battery_config->alert_p &&
-                (full <= battery_config->alert_p)
+                (full <= (battery_config->alert_p * 100))
               )
             )
             )
@@ -1218,7 +1228,7 @@ _battery_update(int full, int time_left, int time_full, Eina_Bool have_battery, 
           _battery_warning_popup_destroy(inst);
         if ((have_battery) && (!have_power) && (full >= 0) &&
             (battery_config->suspend_below > 0) &&
-            (full < battery_config->suspend_below / 100))
+            (full < (battery_config->suspend_below * 100)))
           {
              L("battery %i suspend below %i", full / 100, battery_config->suspend_below);
              if (battery_config->suspend_method == SUSPEND)
@@ -1403,6 +1413,7 @@ e_modapi_shutdown(E_Module *m EINA_UNUSED)
 
    e_configure_registry_item_del("advanced/battery");
    e_configure_registry_category_del("advanced");
+   E_FREE_FUNC(_handler, ecore_event_handler_del);
    e_gadcon_provider_unregister(&_gadcon_class);
 
    if (battery_config->alert_timer)
