@@ -177,12 +177,22 @@ static void
 _e_text_input_cb_surrounding_text_set(struct wl_client *client EINA_UNUSED, struct wl_resource *resource, const char *text, int32_t cursor, int32_t anchor)
 {
    Text_Input *ti = wl_resource_get_user_data(resource);
+   size_t len;
 
-   if (!ti->entered) return;
+   if ((!ti) || (!ti->entered)) return;
    free(ti->pending.surrounding);
-   ti->pending.surrounding = strdup(text);
-   ti->pending.cursor = cursor;
-   ti->pending.anchor = anchor;
+   if (!text)
+     {
+        ti->pending.surrounding = NULL;
+        ti->pending.cursor = 0;
+        ti->pending.anchor = 0;
+        return;
+     }
+   /* Protocol caps surrounding_text at 4000 bytes. */
+   len = strnlen(text, 4000);
+   ti->pending.surrounding = strndup(text, len);
+   ti->pending.cursor = E_CLAMP(cursor, 0, (int32_t)len);
+   ti->pending.anchor = E_CLAMP(anchor, 0, (int32_t)len);
 }
 
 static void
@@ -345,9 +355,9 @@ _e_input_method_cb_commit_string(struct wl_client *client EINA_UNUSED, struct wl
 {
    Input_Method *im = wl_resource_get_user_data(resource);
 
-   if (im->inert) return;
+   if ((!im) || im->inert) return;
    free(im->pending.commit);
-   im->pending.commit = strdup(text);
+   im->pending.commit = text ? strdup(text) : NULL;
    im->pending.commit_set = EINA_TRUE;
 }
 
@@ -356,9 +366,9 @@ _e_input_method_cb_preedit_string_set(struct wl_client *client EINA_UNUSED, stru
 {
    Input_Method *im = wl_resource_get_user_data(resource);
 
-   if (im->inert) return;
+   if ((!im) || im->inert) return;
    free(im->pending.preedit);
-   im->pending.preedit = strdup(text);
+   im->pending.preedit = text ? strdup(text) : NULL;
    im->pending.preedit_begin = cursor_begin;
    im->pending.preedit_end = cursor_end;
    im->pending.preedit_set = EINA_TRUE;
@@ -426,18 +436,33 @@ typedef struct
 static void
 _e_input_popup_place(Input_Popup *ip)
 {
-   E_Client *ec = ip->ec, *focus = wl_resource_get_user_data(_focus_surface);
-   const Text_Input_State *st = &_active_ti->current;
+   E_Client *ec = ip->ec, *focus;
+   const Text_Input_State *st;
+   int64_t cx64, cy64, cw64, ch64, x64, y64;
    int cx, cy, x, y, zx, zy, zw, zh;
-   int fscale = e_comp_wl_client_scale_get(focus);
-   int pscale = e_comp_wl_client_scale_get(ec);
+   int fscale, pscale;
+
+   if ((!_focus_surface) || (!_active_ti) || (!ec)) return;
+   focus = wl_resource_get_user_data(_focus_surface);
+   if ((!focus) || e_object_is_del(E_OBJECT(focus)) || (!focus->zone)) return;
+   st = &_active_ti->current;
+   fscale = e_comp_wl_client_scale_get(focus);
+   pscale = e_comp_wl_client_scale_get(ec);
+   if (fscale < 1) fscale = 1;
+   if (pscale < 1) pscale = 1;
 
    /* The cursor is in the focused window's surface-local units, and the
     * rectangle goes to the popup in its own. */
-   cx = focus->client.x + (st->cursor_x * fscale);
-   cy = focus->client.y + (st->cursor_y * fscale);
-   x = cx;
-   y = cy + (st->cursor_h * fscale);
+   cx64 = (int64_t)focus->client.x + ((int64_t)st->cursor_x * fscale);
+   cy64 = (int64_t)focus->client.y + ((int64_t)st->cursor_y * fscale);
+   cw64 = (int64_t)st->cursor_w * fscale;
+   ch64 = (int64_t)st->cursor_h * fscale;
+   cx = (int)E_CLAMP(cx64, -1000000, 1000000);
+   cy = (int)E_CLAMP(cy64, -1000000, 1000000);
+   x64 = cx;
+   y64 = (int64_t)cy + E_CLAMP(ch64, 0, 1000000);
+   x = (int)E_CLAMP(x64, -1000000, 1000000);
+   y = (int)E_CLAMP(y64, -1000000, 1000000);
    e_zone_useful_geometry_get(focus->zone, &zx, &zy, &zw, &zh);
    if (x + ec->w > zx + zw) x = zx + zw - ec->w;
    if (x < zx) x = zx;
@@ -445,10 +470,11 @@ _e_input_popup_place(Input_Popup *ip)
    if (y + ec->h > zy + zh) y = zy + zh - ec->h;
    if (y < zy) y = zy;
    e_client_util_move_without_frame(ec, x, y);
-   zwp_input_popup_surface_v2_send_text_input_rectangle(ip->res, (cx - x) / pscale,
-                                                        (cy - y) / pscale,
-                                                        (st->cursor_w * fscale) / pscale,
-                                                        (st->cursor_h * fscale) / pscale);
+   zwp_input_popup_surface_v2_send_text_input_rectangle(ip->res,
+                                                        (int)(((int64_t)cx - x) / pscale),
+                                                        (int)(((int64_t)cy - y) / pscale),
+                                                        (int)(E_CLAMP(cw64, 0, 1000000) / pscale),
+                                                        (int)(E_CLAMP(ch64, 0, 1000000) / pscale));
 }
 
 static void
@@ -544,7 +570,7 @@ _e_input_method_cb_input_popup_surface_get(struct wl_client *client, struct wl_r
    struct wl_resource *res;
    Input_Popup *ip;
 
-   if (ec->comp_data->shell.surface)
+   if ((!ec) || (!ec->comp_data) || ec->comp_data->shell.surface)
      {
         wl_resource_post_error(resource, ZWP_INPUT_METHOD_V2_ERROR_ROLE,
                                "wl_surface already has a role");

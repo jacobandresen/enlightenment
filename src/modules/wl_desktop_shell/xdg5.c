@@ -376,7 +376,6 @@ static void
 _e_xdg_shell_surface_cb_window_geometry_set(struct wl_client *client EINA_UNUSED, struct wl_resource *resource, int32_t x, int32_t y, int32_t w, int32_t h)
 {
    E_Client *ec;
-   int scale;
 
    ec = wl_resource_get_user_data(resource);
    if (!ec)
@@ -386,9 +385,7 @@ _e_xdg_shell_surface_cb_window_geometry_set(struct wl_client *client EINA_UNUSED
         return;
      }
    if (e_object_is_del(E_OBJECT(ec))) return;
-   scale = e_comp_wl_client_scale_get(ec);
-   EINA_RECTANGLE_SET(&ec->comp_data->shell.window,
-                      x * scale, y * scale, w * scale, h * scale);
+   EINA_RECTANGLE_SET(&ec->comp_data->shell.window, x, y, w, h);
    //DBG("XDG_SHELL: Window Geom Set: %d \t%d %d, %d %d", wl_resource_get_id(resource), x, y, w, h);
 }
 

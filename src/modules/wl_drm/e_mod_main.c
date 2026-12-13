@@ -219,7 +219,8 @@ _e_mod_drm_relative_fixup(E_Randr2 *r)
         if (!s2) s->config.relative.mode = E_RANDR2_RELATIVE_NONE;
         else
           {
-             s->config.relative.to = strdup(s2->id);
+             free(s->config.relative.to);
+             s->config.relative.to = s2->id ? strdup(s2->id) : NULL;
              s->config.relative.align = 0.0;
              s->config.relative.mode = E_RANDR2_RELATIVE_NONE;
              if ((s->config.geom.x + s->config.geom.w) <=
@@ -313,6 +314,11 @@ _drm2_randr_create(void)
         if (!s) continue;
 
         s->info.name = ecore_drm2_output_name_get(output);
+        if (!s->info.name)
+          {
+             free(s);
+             continue;
+          }
         L("DRM2 RRR: .... out %s", s->info.name);
 
         s->info.connected = ecore_drm2_output_connected_get(output);
@@ -357,16 +363,17 @@ _drm2_randr_create(void)
         EINA_LIST_FOREACH(ecore_drm2_output_modes_get(output), m, omode)
           {
              E_Randr2_Mode *rmode;
-             unsigned int flags, refresh;
+             unsigned int flags = 0, refresh = 0;
 
-             rmode = malloc(sizeof(E_Randr2_Mode));
+             rmode = calloc(1, sizeof(E_Randr2_Mode));
              if (!rmode) continue;
 
              ecore_drm2_output_mode_info_get(omode, &rmode->w, &rmode->h,
                                              &refresh, &flags);
 
              rmode->refresh = refresh;
-             rmode->preferred = (flags & DRM_MODE_TYPE_PREFERRED);
+             rmode->flags = flags;
+             rmode->preferred = !!(flags & DRM_MODE_TYPE_PREFERRED);
 
              s->info.modes = eina_list_append(s->info.modes, rmode);
           }
@@ -382,25 +389,28 @@ _drm2_randr_create(void)
         s->config.priority = priority;
 
         crtcs = ecore_drm2_device_crtcs_get(dev, &num);
-        for (j = 0; j < num; j++)
+        if (crtcs && (num > 0))
           {
-             if (crtcs[j] == ecore_drm2_output_crtc_get(output))
-               {
-                  ok = EINA_TRUE;
-                  break;
-               }
-          }
-
-        if (!ok)
-          {
-             /* get possible crtcs, compare to output_crtc_get */
              for (j = 0; j < num; j++)
                {
-                  if (ecore_drm2_output_possible_crtc_get(output, crtcs[j]))
+                  if (crtcs[j] == ecore_drm2_output_crtc_get(output))
                     {
                        ok = EINA_TRUE;
-                       possible = EINA_TRUE;
                        break;
+                    }
+               }
+
+             if (!ok)
+               {
+                  /* get possible crtcs, compare to output_crtc_get */
+                  for (j = 0; j < num; j++)
+                    {
+                       if (ecore_drm2_output_possible_crtc_get(output, crtcs[j]))
+                         {
+                            ok = EINA_TRUE;
+                            possible = EINA_TRUE;
+                            break;
+                         }
                     }
                }
           }
@@ -582,15 +592,16 @@ static void
 _drm2_randr_apply(void)
 {
    Ecore_Drm2_Device *dev;
-   Ecore_Drm2_Output **outconf, *out;
+   Ecore_Drm2_Output **outconf = NULL, *out;
    int nw = 0, nh = 0;
-   int minw, minh, maxw, maxh;
-   int rot;
+   int minw = 0, minh = 0, maxw = 0, maxh = 0;
+   int rot, primary_rot = -1;
    unsigned int *crtcs = NULL;
    int num_crtcs = 0, numout = 0;
    const Eina_List *outputs = NULL;
-   E_Randr2_Screen **screenconf;
+   E_Randr2_Screen **screenconf = NULL;
 
+   if (!e_randr2) return;
    /* get drm device */
    dev = ecore_evas_data_get(e_comp->ee, "device");
    if (!dev) return;
@@ -605,16 +616,20 @@ _drm2_randr_apply(void)
    crtcs = ecore_drm2_device_crtcs_get(dev, &num_crtcs);
    outputs = ecore_drm2_outputs_get(dev);
 
-   if ((crtcs) && (outputs))
+   if ((crtcs) && (outputs) && (num_crtcs > 0))
      {
         E_Randr2_Screen *s;
         Eina_List *l;
         int top_priority = 0, i;
 
-        outconf = alloca(num_crtcs * sizeof(Ecore_Drm2_Output *));
-        screenconf = alloca(num_crtcs * sizeof(E_Randr2_Screen *));
-        memset(outconf, 0, num_crtcs * sizeof(Ecore_Drm2_Output *));
-        memset(screenconf, 0, num_crtcs * sizeof(E_Randr2_Screen *));
+        outconf = calloc((size_t)num_crtcs, sizeof(Ecore_Drm2_Output *));
+        screenconf = calloc((size_t)num_crtcs, sizeof(E_Randr2_Screen *));
+        if ((!outconf) || (!screenconf))
+          {
+             free(outconf);
+             free(screenconf);
+             return;
+          }
 
         /* decide which outputs gets which crtcs */
         EINA_LIST_FOREACH(e_randr2->screens, l, s)
@@ -673,6 +688,7 @@ _drm2_randr_apply(void)
                        Ecore_Drm2_Relative_Mode relmode;
 
                        mode = _drm2_mode_screen_find(screenconf[i], outconf[i]);
+                       if (!mode) continue;
                        if (screenconf[i]->config.rotation == 0)
                          orient = ECORE_DRM2_ROTATION_NORMAL;
                        else if (screenconf[i]->config.rotation == 90)
@@ -728,6 +744,7 @@ _drm2_randr_apply(void)
                        if (screenconf[i]->config.priority == top_priority)
                          {
                             _drm2_output_primary_set(outputs, outconf[i]);
+                            primary_rot = screenconf[i]->config.rotation;
                             top_priority = -1;
                          }
 
@@ -735,9 +752,8 @@ _drm2_randr_apply(void)
                                                      screenconf[i]->config.enabled);
 
                        ecore_drm2_output_rotation_set(outconf[i], orient);
-
-                       ecore_evas_rotation_with_resize_set(e_comp->ee,
-                                                           screenconf[i]->config.rotation);
+                       if (primary_rot < 0)
+                         primary_rot = screenconf[i]->config.rotation;
                     }
                   else
                     {
@@ -746,16 +762,20 @@ _drm2_randr_apply(void)
                         * one which Does Not Take an Output as param */
                     }
                }
+             if (primary_rot >= 0)
+               ecore_evas_rotation_with_resize_set(e_comp->ee, primary_rot);
           }
+        free(outconf);
+        free(screenconf);
      }
 
    /* free(outputs); */
    /* free(crtcs); */
 
-   if (nw > maxw) nw = maxw;
-   if (nh > maxh) nh = maxh;
-   if (nw < minw) nw = minw;
-   if (nh < minh) nh = minh;
+   if ((maxw > 0) && (nw > maxw)) nw = maxw;
+   if ((maxh > 0) && (nh > maxh)) nh = maxh;
+   if ((minw > 0) && (nw < minw)) nw = minw;
+   if ((minh > 0) && (nh < minh)) nh = minh;
 
    L("RRR: set vsize: %ix%i, rot=%i", nw, nh,
           ecore_evas_rotation_get(e_comp->ee));

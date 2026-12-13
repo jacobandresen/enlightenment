@@ -464,46 +464,98 @@ _e_ptrace_kernel_check(const char *home)
 static int
 _e_call_gdb(int child, const char *home, char **backtrace_str)
 {
-   int r = 0;
-   char *buf = NULL;
+   int r = -1;
+   pid_t pid;
+   char *crashdump = NULL;
+   char *log_cmd = NULL;
+   char pid_arg[64];
 
-   myasprintf(&buf, "%s/.e-crashdump.txt", home);
-   *backtrace_str = strdup(buf);
+   myasprintf(&crashdump, "%s/.e-crashdump.txt", home);
+   *backtrace_str = crashdump;
    /* delete old crashdump */
-   unlink(buf);
-   /* call e_sys gdb */
-   myasprintf(&buf,
-              "gdb "
-              "--pid=%i "
-              "-batch "
-              "-ex 'set logging file %s/.e-crashdump.txt' "
-              "-ex 'set logging on' "
-              "-ex 'thread apply all backtrace full' "
-              "-ex detach > /dev/null 2>&1 < /dev/zero",
-              child,
-              home);
-   r = system(buf);
+   unlink(crashdump);
+   snprintf(pid_arg, sizeof(pid_arg), "--pid=%i", child);
+   myasprintf(&log_cmd, "set logging file %s", crashdump);
 
-   L("called gdb with '%s' = %i", buf, WEXITSTATUS(r));
-   return WEXITSTATUS(r);
+   pid = fork();
+   if (pid == 0)
+     {
+        int devnull = open("/dev/null", O_WRONLY);
+        int devzero = open("/dev/zero", O_RDONLY);
+        char *argv[] = {
+           "gdb",
+           pid_arg,
+           "-batch",
+           "-ex", log_cmd,
+           "-ex", "set logging on",
+           "-ex", "thread apply all backtrace full",
+           "-ex", "detach",
+           NULL
+        };
+        if (devnull >= 0)
+          {
+             dup2(devnull, STDOUT_FILENO);
+             dup2(devnull, STDERR_FILENO);
+             if (devnull > STDERR_FILENO) close(devnull);
+          }
+        if (devzero >= 0)
+          {
+             dup2(devzero, STDIN_FILENO);
+             if (devzero > STDERR_FILENO) close(devzero);
+          }
+        execvp("gdb", argv);
+        _exit(127);
+     }
+   else if (pid > 0)
+     {
+        while (waitpid(pid, &r, 0) < 0 && errno == EINTR);
+     }
+
+   free(log_cmd);
+   if (r >= 0 && WIFEXITED(r))
+     {
+        L("called gdb for pid %i = %i", child, WEXITSTATUS(r));
+        return WEXITSTATUS(r);
+     }
+   L("called gdb for pid %i failed (%i)", child, r);
+   return 127;
 }
 
 static int
 _e_call_alert(int child, siginfo_t sig, int exit_gdb, const char *backtrace_str,
               Eina_Bool susr1)
 {
-   char *buf = NULL;
+   int r = -1;
+   pid_t pid;
+   char *alert_bin = NULL;
+   char sig_str[32], child_str[32], gdb_str[32];
 
-   myasprintf(&buf,
-              backtrace_str ?
-              "%s/enlightenment/utils/enlightenment_alert %i %i %i '%s'" :
-              "%s/enlightenment/utils/enlightenment_alert %i %i %i",
-              eina_prefix_lib_get(pfx),
-              (sig.si_signo == SIGSEGV && susr1) ? SIGILL : sig.si_signo,
-              child,
-              exit_gdb,
-              backtrace_str);
-   return system(buf);
+   myasprintf(&alert_bin, "%s/enlightenment/utils/enlightenment_alert",
+              eina_prefix_lib_get(pfx));
+   snprintf(sig_str, sizeof(sig_str), "%i",
+            (sig.si_signo == SIGSEGV && susr1) ? SIGILL : sig.si_signo);
+   snprintf(child_str, sizeof(child_str), "%i", child);
+   snprintf(gdb_str, sizeof(gdb_str), "%i", exit_gdb);
+
+   pid = fork();
+   if (pid == 0)
+     {
+        char *argv[6];
+        argv[0] = alert_bin;
+        argv[1] = sig_str;
+        argv[2] = child_str;
+        argv[3] = gdb_str;
+        argv[4] = (char *)backtrace_str;
+        argv[5] = NULL;
+        execv(alert_bin, argv);
+        _exit(127);
+     }
+   else if (pid > 0)
+     {
+        while (waitpid(pid, &r, 0) < 0 && errno == EINTR);
+     }
+   free(alert_bin);
+   return r;
 }
 
 static int

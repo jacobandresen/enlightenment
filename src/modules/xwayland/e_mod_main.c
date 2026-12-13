@@ -284,6 +284,7 @@ xnotify(void *d EINA_UNUSED, Ecore_Thread *eth, void *disp)
      }
    assert(ecore_x_init_from_display(disp));
    e_comp_x_init();
+   e_scale_update();
    dnd_init();
    ecore_x_io_error_handler_set(xwayland_fatal, NULL);
 }

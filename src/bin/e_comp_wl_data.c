@@ -192,6 +192,7 @@ data_offer_set_actions(struct wl_client *client,
 {
    E_Comp_Wl_Data_Offer *offer = wl_resource_get_user_data(resource);
 
+   if (!offer) return;
    if (dnd_actions & ~ALL_ACTIONS)
      {
         wl_resource_post_error(offer->resource,
@@ -220,7 +221,7 @@ data_offer_finish(struct wl_client *client, struct wl_resource *resource)
 {
    E_Comp_Wl_Data_Offer *offer = wl_resource_get_user_data(resource);
 
-   if (!offer->source || offer->source->offer != offer)
+   if (!offer || !offer->source || offer->source->offer != offer)
      return;
 
    /* Disallow finish while we have a grab driving drag-and-drop, or
@@ -402,8 +403,8 @@ _e_comp_wl_data_source_toplevel_carry(E_Comp_Wl_Data_Source *source)
    /* The offset is relative to the window geometry, which is inside the
     * surface that e_client_util_move_without_frame() places. */
    scale = e_comp_wl_client_scale_get(ec);
-   e_client_util_move_without_frame(ec, x - (source->toplevel_x * scale) - ec->comp_data->shell.window.x,
-                                    y - (source->toplevel_y * scale) - ec->comp_data->shell.window.y);
+   e_client_util_move_without_frame(ec, x - ((source->toplevel_x + ec->comp_data->shell.window.x) * scale),
+                                    y - ((source->toplevel_y + ec->comp_data->shell.window.y) * scale));
 }
 
 static void

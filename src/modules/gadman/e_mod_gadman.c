@@ -1201,6 +1201,21 @@ _apply_widget_position(E_Gadcon_Client *gcc)
 
    if (h < 1) h = 100;
    if (w < 1) w = 100;
+   if ((gcc->aspect.w > 0) && (gcc->aspect.h > 0))
+     {
+        int aw = (h * gcc->aspect.w) / gcc->aspect.h;
+        if (aw <= w)
+          {
+             x += (w - aw) / 2;
+             w = aw;
+          }
+        else
+          {
+             int ah = (w * gcc->aspect.h) / gcc->aspect.w;
+             y += (h - ah) / 2;
+             h = ah;
+          }
+     }
    _gadman_gadget_geometry_clamp(gcc, zone, &x, &y, &w, &h);
 
    evas_object_move(gcc->o_frame, x, y);

@@ -12,11 +12,11 @@ _upload_data_cb(void *data EINA_UNUSED, int ev_type EINA_UNUSED, void *event)
    Ecore_Con_Event_Url_Data *ev = event;
 
    if (ev->url_con != url_up) return EINA_TRUE;
-   if (ev->size < 1024)
+   if ((ev->size >= 0) && (ev->size < 1024))
      {
-        char *txt = alloca(ev->size + 1);
+        char txt[1024];
 
-        memcpy(txt, ev->data, ev->size);
+        memcpy(txt, ev->data, (size_t)ev->size);
         txt[ev->size] = 0;
         printf("R %s\n", txt);
         fflush(stdout);
@@ -67,7 +67,7 @@ find_tmpfile(int quality, char *buf, size_t buf_size)
 
         if (quality == 100) snprintf(buf, buf_size, "/tmp/e-shot-%x.png", v);
         else snprintf(buf, buf_size, "/tmp/e-shot-%x.jpg", v);
-        fd = open(buf, O_RDWR | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+        fd = open(buf, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR);
         if (fd >= 0)
           {
              close(fd);

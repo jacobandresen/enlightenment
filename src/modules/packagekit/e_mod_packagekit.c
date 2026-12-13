@@ -361,13 +361,17 @@ _gl_item_double_text_get(void *data, Evas_Object *obj EINA_UNUSED, const char *p
 
    if (!strcmp(part, "elm.text"))
      {
-        char *s = malloc(strlen(pkg->name) + strlen(pkg->version) + 2);
-        sprintf(s, "%s %s", pkg->name, pkg->version);
+        const char *name = pkg->name ? pkg->name : "";
+        const char *ver = pkg->version ? pkg->version : "";
+        size_t len = strlen(name) + strlen(ver) + 2;
+        char *s = malloc(len);
+        if (!s) return NULL;
+        snprintf(s, len, "%s %s", name, ver);
         return s;
      }
    else
      {
-        return strdup(pkg->summary);
+        return pkg->summary ? strdup(pkg->summary) : strdup("");
      }
 
    return NULL;

@@ -354,10 +354,13 @@ _e_comp_object_layers_remove(E_Comp_Object *cw)
 static void
 _e_comp_object_updates_init(E_Comp_Object *cw)
 {
-   int pw, ph;
+   int pw = 0, ph = 0;
 
    if (cw->updates) return;
-   pw = cw->ec->client.w, ph = cw->ec->client.h;
+   if (cw->ec->pixmap && (e_pixmap_type_get(cw->ec->pixmap) == E_PIXMAP_TYPE_WL))
+     e_pixmap_size_get(cw->ec->pixmap, &pw, &ph);
+   if ((!pw) || (!ph))
+     pw = cw->ec->client.w, ph = cw->ec->client.h;
    if ((!pw) || (!ph))
      e_pixmap_size_get(cw->ec->pixmap, &pw, &ph);
    if ((!pw) || (!ph)) return;
@@ -605,6 +608,9 @@ _e_comp_object_shadow_setup(E_Comp_Object *cw)
    Eina_Stringshare *name, *title;
    E_Comp_Config *conf = e_comp_config_get();
 
+   /* a client may ask to be maximized in its first commit, before its
+    * frame exists; the frame is themed when it is created */
+   if (!cw->shobj) return EINA_FALSE;
    edje_object_file_get(cw->shobj, NULL, &reshadow_group);
    override = cw->ec->override || (cw->ec->netwm.type == E_WINDOW_TYPE_POPUP_MENU);
    /* match correct client type */
@@ -981,7 +987,7 @@ _e_comp_object_pixels_get(void *data, Evas_Object *obj)
    /* queue another render if client is still dirty; cannot refresh here. */
    if (e_pixmap_dirty_get(ec->pixmap) && e_pixmap_size_get(ec->pixmap, &pw, &ph))
      {
-        e_comp_object_damage(ec->frame, 0, 0, ec->w, ec->h);
+        e_comp_object_damage(ec->frame, 0, 0, pw, ph);
         /* if updates for existing pixmap don't exist then avoid unsetting existing image */
         if ((!cw->pending_updates) || eina_tiler_empty(cw->pending_updates)) return;
      }
@@ -3902,21 +3908,31 @@ e_comp_object_damage(Evas_Object *obj, int x, int y, int w, int h)
           e_comp_object_render_update_add(obj);
         return;
      }
-   /* clip rect to client surface */
-   RENDER_DEBUG("DAMAGE(%d,%d %dx%d) CLIP(%dx%d)", x, y, w, h, cw->ec->client.w, cw->ec->client.h);
-   E_RECTS_CLIP_TO_RECT(x, y, w, h, 0, 0, cw->ec->client.w, cw->ec->client.h);
-   /* if rect is the total size of the client after clip, clear the updates
-    * since this is guaranteed to be the whole region anyway
-    */
-   eina_tiler_area_size_get(cw->updates, &tw, &th);
-   if ((w > tw) || (h > th))
-     {
-        RENDER_DEBUG("DAMAGE RESIZE %p: %dx%d", cw->ec, cw->ec->client.w, cw->ec->client.h);
-        eina_tiler_clear(cw->updates);
-        eina_tiler_area_size_set(cw->updates, cw->ec->client.w, cw->ec->client.h);
-        x = 0, y = 0;
-        tw = cw->ec->client.w, th = cw->ec->client.h;
-     }
+   /* clip rect to client buffer (on Wayland damage is in buffer pixels,
+    * which can differ from client.w/h when buffer_scale != output_scale). */
+   {
+      int dw = 0, dh = 0;
+
+      if (cw->ec->pixmap && (e_pixmap_type_get(cw->ec->pixmap) == E_PIXMAP_TYPE_WL))
+        e_pixmap_size_get(cw->ec->pixmap, &dw, &dh);
+      if ((!dw) || (!dh))
+        dw = cw->ec->client.w, dh = cw->ec->client.h;
+      RENDER_DEBUG("DAMAGE(%d,%d %dx%d) CLIP(%dx%d)", x, y, w, h, dw, dh);
+      E_RECTS_CLIP_TO_RECT(x, y, w, h, 0, 0, dw, dh);
+      if ((w <= 0) || (h <= 0)) return;
+      /* if rect is the total size of the client after clip, clear the updates
+       * since this is guaranteed to be the whole region anyway
+       */
+      eina_tiler_area_size_get(cw->updates, &tw, &th);
+      if ((dw > tw) || (dh > th) || (w > tw) || (h > th))
+        {
+           RENDER_DEBUG("DAMAGE RESIZE %p: %dx%d", cw->ec, dw, dh);
+           eina_tiler_clear(cw->updates);
+           eina_tiler_area_size_set(cw->updates, dw, dh);
+           x = 0, y = 0;
+           w = tw = dw, h = th = dh;
+        }
+   }
    if ((!x) && (!y) && (w == tw) && (h == th))
      {
         eina_tiler_clear(cw->updates);

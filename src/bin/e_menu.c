@@ -2532,12 +2532,12 @@ _e_menu_outside_bounds_get(int xdir, int ydir)
              i = m->zone->y - m->cur.y + e_config->menu_autoscroll_margin;
              if (i > outt) outt = i;
           }
-        if ((m->cur.x + m->cur.w) > (m->zone->w - e_config->menu_autoscroll_margin))
+        if ((m->cur.x + m->cur.w) > (m->zone->x + m->zone->w - e_config->menu_autoscroll_margin))
           {
              i = m->cur.x + m->cur.w - (m->zone->x + m->zone->w - e_config->menu_autoscroll_margin);
              if (i > outr) outr = i;
           }
-        if ((m->cur.y + m->cur.h) > (m->zone->h - e_config->menu_autoscroll_margin))
+        if ((m->cur.y + m->cur.h) > (m->zone->y + m->zone->h - e_config->menu_autoscroll_margin))
           {
              i = m->cur.y + m->cur.h - (m->zone->y + m->zone->h - e_config->menu_autoscroll_margin);
              if (i > outb) outb = i;

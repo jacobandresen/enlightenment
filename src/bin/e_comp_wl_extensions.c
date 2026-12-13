@@ -18,8 +18,8 @@
 #include "single-pixel-buffer-v1-server-protocol.h"
 #include "content-type-v1-server-protocol.h"
 
-/* mutter uses 32, seems reasonable */
-#define HANDLE_LEN 32
+/* UUID string (36 chars + NUL) so handles are cryptographically unguessable */
+#define HANDLE_LEN 36
 
 typedef struct Exported
 {
@@ -333,13 +333,10 @@ _e_comp_wl_zxdg_export(struct wl_client *client, struct wl_resource *resource, u
 
    do
      {
-        int n;
+        uuid_t u;
 
-        for (n = 0; n < HANDLE_LEN; n++)
-          {
-             /* only printable ascii */
-             ex->handle[n] = (rand() % (127 - 32)) + 32;
-          }
+        uuid_generate(u);
+        uuid_unparse_lower(u, ex->handle);
      } while (eina_hash_find(e_comp_wl->extensions->zxdg_exporter_v1.surfaces, ex->handle));
    eina_hash_add(e_comp_wl->extensions->zxdg_exporter_v1.surfaces, ex->handle, ex);
 
@@ -415,7 +412,8 @@ _e_comp_wl_zxdg_imported_v1_set_parent_of(struct wl_client *client EINA_UNUSED, 
 
    if (surface_resource) ec = wl_resource_get_user_data(surface_resource);
 
-   if (ec && ((ec->netwm.type != E_WINDOW_TYPE_NORMAL) || (!ec->comp_data) || (!ec->comp_data->is_xdg_surface)))
+   if (ec && ((ec == im->ex->ec) ||
+              (ec->netwm.type != E_WINDOW_TYPE_NORMAL) || (!ec->comp_data) || (!ec->comp_data->is_xdg_surface)))
      {
         wl_resource_post_error(im->res, WL_DISPLAY_ERROR_INVALID_OBJECT,
           "xdg_imported.set_parent_of called with invalid surface");
@@ -431,8 +429,12 @@ _e_comp_wl_zxdg_imported_v1_set_parent_of(struct wl_client *client EINA_UNUSED, 
      {
         evas_object_event_callback_add(ec->frame, EVAS_CALLBACK_DEL, _imported_del, im);
         e_client_parent_set(ec, im->ex->ec);
-        ec->parent->lock_close = 1;
-        ec->parent->comp_data->need_center = 1;
+        if (ec->parent)
+          {
+             ec->parent->lock_close = 1;
+             if (ec->parent->comp_data)
+               ec->parent->comp_data->need_center = 1;
+          }
      }
 }
 
@@ -1190,9 +1192,8 @@ _e_zxdg_output_v1_cb_unbind(struct wl_resource *resource)
 static void
 _e_zxdg_output_v1_geometry_send(E_Comp_Wl_Output *output, struct wl_resource *resource)
 {
-   int scale = output->scale;
+   int scale = (output->scale >= 1.0) ? (int)(output->scale + 0.5) : 1;
 
-   if (scale < 1) scale = 1;
    zxdg_output_v1_send_logical_position(resource, output->x / scale, output->y / scale);
    zxdg_output_v1_send_logical_size(resource, output->w / scale, output->h / scale);
 }
@@ -2342,12 +2343,17 @@ e_comp_wl_extension_pointer_constraints_commit(E_Client *ec)
           }
         if (c->pending_xy)
           {
+             int scale = e_comp_wl_client_scale_get(ec);
+             int64_t sx, sy;
+
              if (c->pointer_xy)
                free(c->pointer_xy);
              c->pointer_xy = c->pending_xy;
              c->pending_xy = NULL;
-             c->pointer_xy->x *= e_comp_wl_client_scale_get(ec);
-             c->pointer_xy->y *= e_comp_wl_client_scale_get(ec);
+             sx = (int64_t)c->pointer_xy->x * scale;
+             sy = (int64_t)c->pointer_xy->y * scale;
+             c->pointer_xy->x = (int)E_CLAMP(sx, INT32_MIN, INT32_MAX);
+             c->pointer_xy->y = (int)E_CLAMP(sy, INT32_MIN, INT32_MAX);
           }
      }
    /* a newly committed region can be what makes a constraint eligible */
@@ -2412,7 +2418,7 @@ _inside_tiler(Eina_Tiler *r, Eina_Bool active, int x, int y, int px, int py, int
               */
              Eina_Tiler *a;
              int w, h;
-             unsigned int size, usize = 0;
+             uint64_t size, usize = 0;
 
              eina_tiler_area_size_get(r, &w, &h);
              a = eina_tiler_new(w, h);
@@ -2420,11 +2426,12 @@ _inside_tiler(Eina_Tiler *r, Eina_Bool active, int x, int y, int px, int py, int
              eina_tiler_rect_add(a, &arect);
              eina_tiler_rect_add(a, &prect);
              eina_tiler_rect_del(a, &(Eina_Rectangle){MIN(x, px), MIN(y, py), dx, dy});
-             size = (arect.w * arect.h) + (prect.w * prect.h);
+             size = ((uint64_t)arect.w * (uint64_t)arect.h) +
+                    ((uint64_t)prect.w * (uint64_t)prect.h);
              it = eina_tiler_iterator_new(a);
              EINA_ITERATOR_FOREACH(it, rect)
-               usize += rect->w * rect->h;
-             ret = size - dx * dy == usize;
+               usize += (uint64_t)rect->w * (uint64_t)rect->h;
+             ret = size - ((uint64_t)dx * (uint64_t)dy) == usize;
              eina_iterator_free(it);
              eina_tiler_free(a);
           }

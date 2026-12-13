@@ -47,7 +47,9 @@ static int       auth_etc_enlightenment_sysactions(char *a,
                                                    char **g);
 static void      auth_etc_enlightenment_sysactions_perm(int fd);
 static char     *get_word(char *s,
-                          char *d);
+                          char *d,
+                          size_t d_size);
+static void      sanitize_env(void);
 /* local subsystem globals */
 static Eina_Hash *actions = NULL;
 static uid_t uid = -1;
@@ -111,6 +113,9 @@ main(int argc,
      }
    if (!action) exit(1);
 
+   /* Sanitize environment before initializing EFL or assuming root privileges */
+   sanitize_env();
+
    eina_init();
 
    uid = getuid();
@@ -151,116 +156,8 @@ main(int argc,
         exit(20);
      }
 
-   /* sanitize environment */
-#ifdef HAVE_UNSETENV
-# define NOENV(x) unsetenv(x)
-   /* pass 1 - just nuke known dangerous env vars brutally if possible via
-    * unsetenv(). if you don't have unsetenv... there's pass 2 and 3 */
-   NOENV("IFS");
-   NOENV("CDPATH");
-   NOENV("LOCALDOMAIN");
-   NOENV("RES_OPTIONS");
-   NOENV("HOSTALIASES");
-   NOENV("NLSPATH");
-   NOENV("PATH_LOCALE");
-   NOENV("COLORTERM");
-   NOENV("LANG");
-   NOENV("LANGUAGE");
-   NOENV("LINGUAS");
-   NOENV("TERM");
-   NOENV("LD_PRELOAD");
-   NOENV("LD_LIBRARY_PATH");
-   NOENV("SHLIB_PATH");
-   NOENV("LIBPATH");
-   NOENV("AUTHSTATE");
-   NOENV("DYLD_*");
-   NOENV("KRB_CONF*");
-   NOENV("KRBCONFDIR");
-   NOENV("KRBTKFILE");
-   NOENV("KRB5_CONFIG*");
-   NOENV("KRB5_KTNAME");
-   NOENV("VAR_ACE");
-   NOENV("USR_ACE");
-   NOENV("DLC_ACE");
-   NOENV("TERMINFO");
-   NOENV("TERMINFO_DIRS");
-   NOENV("TERMPATH");
-   NOENV("TERMCAP");
-   NOENV("ENV");
-   NOENV("BASH_ENV");
-   NOENV("PS4");
-   NOENV("GLOBIGNORE");
-   NOENV("SHELLOPTS");
-   NOENV("JAVA_TOOL_OPTIONS");
-   NOENV("PERLIO_DEBUG");
-   NOENV("PERLLIB");
-   NOENV("PERL5LIB");
-   NOENV("PERL5OPT");
-   NOENV("PERL5DB");
-   NOENV("FPATH");
-   NOENV("NULLCMD");
-   NOENV("READNULLCMD");
-   NOENV("ZDOTDIR");
-   NOENV("TMPPREFIX");
-   NOENV("PYTHONPATH");
-   NOENV("PYTHONHOME");
-   NOENV("PYTHONINSPECT");
-   NOENV("RUBYLIB");
-   NOENV("RUBYOPT");
-# ifdef HAVE_ENVIRON
-   if (environ)
-     {
-        int again;
-        char *tmp, *p;
-
-        /* go over environment array again and again... safely */
-        do
-          {
-             again = 0;
-
-             /* walk through and find first entry that we don't like */
-             for (i = 0; environ[i]; i++)
-               {
-                  /* if it begins with any of these, it's possibly nasty */
-                  if ((!strncmp(environ[i], "LD_", 3)) ||
-                      (!strncmp(environ[i], "_RLD_", 5)) ||
-                      (!strncmp(environ[i], "LC_", 3)) ||
-                      (!strncmp(environ[i], "LDR_", 3)))
-                    {
-                       /* unset it */
-                       tmp = strdup(environ[i]);
-                       if (!tmp) abort();
-                       p = strchr(tmp, '=');
-                       if (!p) abort();
-                       *p = 0;
-                       NOENV(tmp);
-                       free(tmp);
-                       /* and mark our do to try again from the start in case
-                        * unsetenv changes environ ptr */
-                       again = 1;
-                       break;
-                    }
-               }
-          }
-        while (again);
-     }
-# endif
-#endif
-
-   /* pass 2 - clear entire environment so it doesn't exist at all. if you
-    * can't do this... you're possibly in trouble... but the worst is still
-    * fixed in pass 3 */
-#ifdef HAVE_CLEARENV
-   clearenv();
-#else
-# ifdef HAVE_ENVIRON
-   environ = NULL;
-# endif
-#endif
-
-   /* pass 3 - set path and ifs to minimal defaults */
-   putenv("PATH=/bin:/usr/bin:/sbin:/usr/sbin");
-   putenv("IFS= \t\n");
+   /* Re-apply environment sanitization right before executing the command */
+   sanitize_env();
 
    if ((!test)
 #ifdef HAVE_EEZE_MOUNT
@@ -658,10 +555,10 @@ auth_etc_enlightenment_sysactions(char *a,
          */
         if (buf[0] == '#') continue;
         p = buf;
-        p = get_word(p, id);
-        p = get_word(p, ugname);
+        p = get_word(p, id, sizeof(id));
+        p = get_word(p, ugname, sizeof(ugname));
         pp = p;
-        p = get_word(p, perm);
+        p = get_word(p, perm, sizeof(perm));
         allow = 0;
         deny = 0;
         if (!strcmp(id, "user:"))
@@ -712,7 +609,7 @@ auth_etc_enlightenment_sysactions(char *a,
 
         for (;; )
           {
-             p = get_word(p, act);
+             p = get_word(p, act, sizeof(act));
              if (act[0] == 0) break;
              if (eina_fnmatch(act, a, 0))
                {
@@ -754,12 +651,119 @@ auth_etc_enlightenment_sysactions_perm(int fd)
      }
 }
 
+static void
+sanitize_env(void)
+{
+#ifdef HAVE_UNSETENV
+# define NOENV(x) unsetenv(x)
+   NOENV("IFS");
+   NOENV("CDPATH");
+   NOENV("LOCALDOMAIN");
+   NOENV("RES_OPTIONS");
+   NOENV("HOSTALIASES");
+   NOENV("NLSPATH");
+   NOENV("PATH_LOCALE");
+   NOENV("COLORTERM");
+   NOENV("LANG");
+   NOENV("LANGUAGE");
+   NOENV("LINGUAS");
+   NOENV("TERM");
+   NOENV("LD_PRELOAD");
+   NOENV("LD_LIBRARY_PATH");
+   NOENV("SHLIB_PATH");
+   NOENV("LIBPATH");
+   NOENV("AUTHSTATE");
+   NOENV("KRBCONFDIR");
+   NOENV("KRBTKFILE");
+   NOENV("KRB5_KTNAME");
+   NOENV("VAR_ACE");
+   NOENV("USR_ACE");
+   NOENV("DLC_ACE");
+   NOENV("TERMINFO");
+   NOENV("TERMINFO_DIRS");
+   NOENV("TERMPATH");
+   NOENV("TERMCAP");
+   NOENV("ENV");
+   NOENV("BASH_ENV");
+   NOENV("PS4");
+   NOENV("GLOBIGNORE");
+   NOENV("SHELLOPTS");
+   NOENV("JAVA_TOOL_OPTIONS");
+   NOENV("PERLIO_DEBUG");
+   NOENV("PERLLIB");
+   NOENV("PERL5LIB");
+   NOENV("PERL5OPT");
+   NOENV("PERL5DB");
+   NOENV("FPATH");
+   NOENV("NULLCMD");
+   NOENV("READNULLCMD");
+   NOENV("ZDOTDIR");
+   NOENV("TMPPREFIX");
+   NOENV("PYTHONPATH");
+   NOENV("PYTHONHOME");
+   NOENV("PYTHONINSPECT");
+   NOENV("RUBYLIB");
+   NOENV("RUBYOPT");
+# ifdef HAVE_ENVIRON
+   if (environ)
+     {
+        int i, again;
+        char *tmp, *p;
+
+        do
+          {
+             again = 0;
+             for (i = 0; environ[i]; i++)
+               {
+                  if ((!strncmp(environ[i], "LD_", 3)) ||
+                      (!strncmp(environ[i], "_RLD_", 5)) ||
+                      (!strncmp(environ[i], "LC_", 3)) ||
+                      (!strncmp(environ[i], "LDR_", 4)) ||
+                      (!strncmp(environ[i], "DYLD_", 5)) ||
+                      (!strncmp(environ[i], "KRB_CONF", 8)) ||
+                      (!strncmp(environ[i], "KRB5_CONFIG", 11)) ||
+                      (!strncmp(environ[i], "EINA_", 5)) ||
+                      (!strncmp(environ[i], "EFL_", 4)) ||
+                      (!strncmp(environ[i], "XDG_", 4)))
+                    {
+                       tmp = strdup(environ[i]);
+                       if (!tmp) abort();
+                       p = strchr(tmp, '=');
+                       if (!p) abort();
+                       *p = 0;
+                       NOENV(tmp);
+                       free(tmp);
+                       again = 1;
+                       break;
+                    }
+               }
+          }
+        while (again);
+     }
+# endif
+# undef NOENV
+#endif
+
+#ifdef HAVE_CLEARENV
+   clearenv();
+#else
+# ifdef HAVE_ENVIRON
+   environ = NULL;
+# endif
+#endif
+
+   putenv("PATH=/bin:/usr/bin:/sbin:/usr/sbin");
+   putenv("IFS= \t\n");
+}
+
 static char *
 get_word(char *s,
-         char *d)
+         char *d,
+         size_t d_size)
 {
    char *p1, *p2;
 
+   if (d_size == 0) return s;
    p1 = s;
    p2 = d;
    while (*p1)
@@ -773,9 +777,12 @@ get_word(char *s,
                }
           }
         if (isspace((unsigned char)*p1)) break;
-        *p2 = *p1;
+        if ((size_t)(p2 - d) + 1 < d_size)
+          {
+             *p2 = *p1;
+             p2++;
+          }
         p1++;
-        p2++;
      }
    *p2 = 0;
    return p1;

@@ -1731,14 +1731,7 @@ e_hints_openoffice_kde_fake(Ecore_Window root)
 E_API void
 e_hints_scale_update(void)
 {
-#ifdef HAVE_WAYLAND_ONLY
-   Eina_List *l;
-   E_Comp_Wl_Output *output;
-
-   EINA_LIST_FOREACH(e_comp_wl->outputs, l, output)
-     output->scale = e_scale;
-
-#else
+#ifndef HAVE_WAYLAND_ONLY
    unsigned int scale = e_scale * 1000;
 
    if (e_comp_util_has_x() && e_comp->root)

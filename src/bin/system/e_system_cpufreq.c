@@ -228,6 +228,11 @@ sys_firmware_pwr_energy_set(int v)
   if (p) *p = '\0';
 
   strs = eina_str_split(buf, " ", 0);
+  if ((!strs) || (!strs[0]))
+    {
+      free(strs);
+      return 0;
+    }
 
   wrstr[0] = find_preferred(strs, lv0, "low-power");
   wrstr[1] = find_preferred(strs, lv1, "quiet");
@@ -343,7 +348,10 @@ _cb_cpufreq_pwr_set(void *data EINA_UNUSED, const char *params)
 #elif defined __FreeBSD__
   e_system_inout_command_send("cpufreq-pwr-set", "err");
 #else
-  int v = atoi(params); // 0->100
+  int v;
+
+  if (!params) goto err;
+  v = atoi(params); // 0->100
 
   // ensure min freq is as low as possible
   sys_cpu_set_all_min_freq();

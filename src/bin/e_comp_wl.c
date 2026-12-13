@@ -261,14 +261,26 @@ e_comp_wl_region_scale(Eina_Tiler **t, int scale)
    Eina_Iterator *it;
    Eina_Rectangle *r;
 
-   if (scale == 1) return;
+   if ((!t) || (!*t) || (scale <= 1)) return;
 
    scaled = eina_tiler_new(65535, 65535);
+   if (!scaled) return;
    eina_tiler_tile_size_set(scaled, 1, 1);
    it = eina_tiler_iterator_new(*t);
    EINA_ITERATOR_FOREACH(it, r)
-     eina_tiler_rect_add(scaled, &(Eina_Rectangle){r->x * scale, r->y * scale,
-                                                   r->w * scale, r->h * scale});
+     {
+        int64_t x = (int64_t)r->x * scale;
+        int64_t y = (int64_t)r->y * scale;
+        int64_t w = (int64_t)r->w * scale;
+        int64_t h = (int64_t)r->h * scale;
+
+        if ((w <= 0) || (h <= 0)) continue;
+        if (x > 65535 || y > 65535) continue;
+        if (x + w > 65535) w = 65535 - x;
+        if (y + h > 65535) h = 65535 - y;
+        if ((w > 0) && (h > 0))
+          eina_tiler_rect_add(scaled, &(Eina_Rectangle){(int)x, (int)y, (int)w, (int)h});
+     }
    eina_iterator_free(it);
    eina_tiler_free(*t);
    *t = scaled;
@@ -1444,6 +1456,48 @@ _rotation_get(int rotation)
    return transform;
 }
 
+static E_Comp_Wl_Output *_e_comp_wl_output_get(Eina_List *outputs, const char *id);
+
+static int
+_e_comp_wl_output_scale_for_screen(const E_Randr2_Screen *screen)
+{
+   const char *s = getenv("E_WL_OUTPUT_SCALE");
+   int scale;
+
+   if (s && s[0])
+     {
+        scale = atoi(s);
+        return (scale > 0) ? scale : 1;
+     }
+   if (screen->config.scale_multiplier > 0.0)
+     {
+        double val = screen->config.scale_multiplier * e_scale;
+        scale = (val >= 1.0) ? (int)lround(val) : 1;
+        if (scale < 1) scale = 1;
+        else if (scale > 4) scale = 4;
+        return scale;
+     }
+   if (e_config && e_config->scale.use_dpi &&
+       (screen->config.mode.w > 0) && (screen->config.mode.h > 0) &&
+       (screen->info.size.w > 0) && (screen->info.size.h > 0))
+     {
+        double dpi = ((((double)screen->config.mode.w * 25.4) /
+                       (double)screen->info.size.w) +
+                      (((double)screen->config.mode.h * 25.4) /
+                       (double)screen->info.size.h)) / 2.0;
+        if (isfinite(dpi) && (dpi >= 144.0) && (dpi <= 500.0))
+          {
+             int base_dpi = (e_config->scale.base_dpi > 0) ? e_config->scale.base_dpi : 90;
+             double ratio = dpi / (double)base_dpi;
+             scale = (ratio >= 1.5) ? (int)lround(ratio) : 1;
+             if (scale < 1) scale = 1;
+             else if (scale > 4) scale = 4;
+             return scale;
+          }
+     }
+   return 1;
+}
+
 static Eina_Bool
 _e_comp_wl_cb_randr_change(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
@@ -1462,23 +1516,59 @@ _e_comp_wl_cb_randr_change(void *data EINA_UNUSED, int type EINA_UNUSED, void *e
         return ECORE_CALLBACK_RENEW;
      }
    if (!e_randr2) return ECORE_CALLBACK_RENEW;
-   EINA_LIST_FOREACH(e_randr2->screens, l, screen)
-     {
-        if (!screen->config.enabled)
-          {
-             e_comp_wl_output_remove(screen->id);
-             continue;
-          }
+   {
+      Eina_Bool scale_changed = EINA_FALSE;
 
-        if (!e_comp_wl_output_init(screen->id, screen->info.name,
-                                   screen->info.screen,
-                                   screen->config.geom.x, screen->config.geom.y,
-                                   screen->config.geom.w, screen->config.geom.h,
-                                   screen->info.size.w, screen->info.size.h,
-                                   screen->config.mode.refresh, screen->info.subpixel,
-                                   _rotation_get(screen->config.rotation), 0))
-          ERR("Could not initialize screen %s", screen->info.name);
-     }
+      EINA_LIST_FOREACH(e_randr2->screens, l, screen)
+        {
+           E_Comp_Wl_Output *output;
+           int want_scale, prev_scale = 1;
+
+           if (!screen->config.enabled)
+             {
+                e_comp_wl_output_remove(screen->id);
+                continue;
+             }
+
+           want_scale = _e_comp_wl_output_scale_for_screen(screen);
+           output = _e_comp_wl_output_get(e_comp_wl->outputs, screen->id);
+           if (output)
+             {
+                prev_scale = _e_comp_wl_output_scale_get(output);
+                output->scale = want_scale;
+                if (prev_scale != want_scale) scale_changed = EINA_TRUE;
+             }
+
+           if (!e_comp_wl_output_init(screen->id, screen->info.name,
+                                      screen->info.screen,
+                                      screen->config.geom.x, screen->config.geom.y,
+                                      screen->config.geom.w, screen->config.geom.h,
+                                      screen->info.size.w, screen->info.size.h,
+                                      screen->config.mode.refresh, screen->info.subpixel,
+                                      _rotation_get(screen->config.rotation), 0))
+             ERR("Could not initialize screen %s", screen->info.name);
+           else if (!output)
+             {
+                output = _e_comp_wl_output_get(e_comp_wl->outputs, screen->id);
+                if (output && (_e_comp_wl_output_scale_get(output) != want_scale))
+                  {
+                     output->scale = want_scale;
+                     scale_changed = EINA_TRUE;
+                     e_comp_wl_output_init(screen->id, screen->info.name,
+                                           screen->info.screen,
+                                           screen->config.geom.x, screen->config.geom.y,
+                                           screen->config.geom.w, screen->config.geom.h,
+                                           screen->info.size.w, screen->info.size.h,
+                                           screen->config.mode.refresh, screen->info.subpixel,
+                                           _rotation_get(screen->config.rotation), 0);
+                  }
+                else if (want_scale > 1)
+                  scale_changed = EINA_TRUE;
+             }
+        }
+      if (scale_changed)
+        e_scale_update();
+   }
 
    return ECORE_CALLBACK_RENEW;
 }
@@ -1512,6 +1602,12 @@ _e_comp_wl_cb_mouse_move(void *d EINA_UNUSED, int t EINA_UNUSED, Ecore_Event_Mou
 
    e_comp_wl->ptr.x = ev->x;
    e_comp_wl->ptr.y = ev->y;
+   if (e_comp->pointer && e_comp->pointer->client.ec)
+     {
+        E_Zone *zone = e_comp_zone_xy_get(ev->x, ev->y);
+        if (zone && (zone != e_comp->pointer->client.ec->zone))
+          e_client_zone_set(e_comp->pointer->client.ec, zone);
+     }
    e_comp_canvas_notidle();
    if (e_comp_wl->selection.target &&
        (!e_client_has_xwindow(e_comp_wl->selection.target)) &&
@@ -1576,19 +1672,58 @@ static void
 _e_comp_wl_viewport_crop_set(E_Client *ec)
 {
    E_Comp_Wl_Viewport *vp = &ec->comp_data->viewport;
-   int scale = ec->comp_data->buffer_scale;
-   double x1, y1, x2, y2;
+   int scale = (ec->comp_data->buffer_scale > 0) ? ec->comp_data->buffer_scale : 1;
+   int pw = 0, ph = 0, bw, bh, transform;
+   double sx, sy, sw, sh, x1, y1, x2, y2;
 
    if (!vp->src_w)
      {
         e_comp_object_content_crop_set(ec->frame, 0, 0, 0, 0);
         return;
      }
-   x1 = floor(wl_fixed_to_double(vp->src_x) * scale);
-   y1 = floor(wl_fixed_to_double(vp->src_y) * scale);
-   x2 = ceil(wl_fixed_to_double(vp->src_x + vp->src_w) * scale);
-   y2 = ceil(wl_fixed_to_double(vp->src_y + vp->src_h) * scale);
-   e_comp_object_content_crop_set(ec->frame, x1, y1, x2 - x1, y2 - y1);
+   sx = wl_fixed_to_double(vp->src_x);
+   sy = wl_fixed_to_double(vp->src_y);
+   sw = wl_fixed_to_double(vp->src_w);
+   sh = wl_fixed_to_double(vp->src_h);
+   x1 = floor(sx * scale);
+   y1 = floor(sy * scale);
+   x2 = ceil((sx + sw) * scale);
+   y2 = ceil((sy + sh) * scale);
+   if (e_pixmap_size_get(ec->pixmap, &pw, &ph))
+     {
+        transform = _e_comp_wl_buffer_transform_get(ec);
+        bw = (transform & 1) ? ph : pw;
+        bh = (transform & 1) ? pw : ph;
+        if (x1 < 0.0) x1 = 0.0;
+        if (y1 < 0.0) y1 = 0.0;
+        if (x2 > bw) x2 = bw;
+        if (y2 > bh) y2 = bh;
+     }
+   if ((x2 <= x1) || (y2 <= y1))
+     e_comp_object_content_crop_set(ec->frame, 0, 0, 0, 0);
+   else
+     e_comp_object_content_crop_set(ec->frame, (int)x1, (int)y1,
+                                    (int)(x2 - x1), (int)(y2 - y1));
+}
+
+static inline int
+_e_comp_wl_scale_mul_clamp(int val, int scale)
+{
+   int64_t r = (int64_t)val * (int64_t)scale;
+   if (r > INT_MAX) return INT_MAX;
+   if (r < INT_MIN) return INT_MIN;
+   return (int)r;
+}
+
+static void
+_e_comp_wl_shell_size_hints_apply(E_Client *ec)
+{
+   int scale = e_comp_wl_client_scale_get(ec);
+
+   ec->icccm.min_w = _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.min_size.w, scale);
+   ec->icccm.min_h = _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.min_size.h, scale);
+   ec->icccm.max_w = _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.max_size.w, scale);
+   ec->icccm.max_h = _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.max_size.h, scale);
 }
 
 static void
@@ -1596,7 +1731,7 @@ _e_comp_wl_surface_state_size_update(E_Client *ec, E_Comp_Wl_Surface_State *stat
 {
    E_Comp_Wl_Viewport *vp = &ec->comp_data->viewport;
    Eina_Rectangle *window;
-   int w, h, transform;
+   int w, h, transform, bscale, oscale;
 
    if (!e_pixmap_size_get(ec->pixmap, &w, &h)) return;
    transform = _e_comp_wl_buffer_transform_get(ec);
@@ -1605,15 +1740,19 @@ _e_comp_wl_surface_state_size_update(E_Client *ec, E_Comp_Wl_Surface_State *stat
      state->bw = h, state->bh = w;
    else
      state->bw = w, state->bh = h;
-   state->bw /= ec->comp_data->buffer_scale;
-   state->bh /= ec->comp_data->buffer_scale;
+   bscale = (ec->comp_data->buffer_scale > 0) ? ec->comp_data->buffer_scale : 1;
+   state->bw /= bscale;
+   state->bh /= bscale;
+   if ((w > 0) && (state->bw < 1)) state->bw = 1;
+   if ((h > 0) && (state->bh < 1)) state->bh = 1;
    /* A source alone is a whole number of pixels: the commit checked it. */
    if (vp->src_w)
      state->bw = wl_fixed_to_int(vp->src_w), state->bh = wl_fixed_to_int(vp->src_h);
    if (vp->dst_w)
      state->bw = vp->dst_w, state->bh = vp->dst_h;
-   state->bw *= e_comp_wl_client_scale_get(ec);
-   state->bh *= e_comp_wl_client_scale_get(ec);
+   oscale = e_comp_wl_client_scale_get(ec);
+   state->bw = _e_comp_wl_scale_mul_clamp(state->bw, oscale);
+   state->bh = _e_comp_wl_scale_mul_clamp(state->bh, oscale);
    e_comp_object_content_size_set(ec->frame, state->bw, state->bh);
    _e_comp_wl_viewport_crop_set(ec);
    e_comp_object_content_orient_set(ec->frame,
@@ -1621,10 +1760,16 @@ _e_comp_wl_surface_state_size_update(E_Client *ec, E_Comp_Wl_Surface_State *stat
    if (e_client_has_xwindow(ec) || e_comp_object_frame_exists(ec->frame)) return;
    window = &ec->comp_data->shell.window;
    if (window->x || window->y || window->w || window->h)
-     e_comp_object_frame_geometry_set(ec->frame, -window->x,
-                                      (window->x + window->w) - state->bw,
-                                      -window->y,
-                                      (window->y + window->h) - state->bh);
+     {
+        int wx = _e_comp_wl_scale_mul_clamp(window->x, oscale);
+        int wy = _e_comp_wl_scale_mul_clamp(window->y, oscale);
+        int ww = _e_comp_wl_scale_mul_clamp(window->w, oscale);
+        int wh = _e_comp_wl_scale_mul_clamp(window->h, oscale);
+        e_comp_object_frame_geometry_set(ec->frame, -wx,
+                                         (wx + ww) - state->bw,
+                                         -wy,
+                                         (wy + wh) - state->bh);
+     }
    else
      e_comp_object_frame_geometry_set(ec->frame, 0, 0, 0, 0);
 }
@@ -1640,6 +1785,8 @@ _e_comp_wl_client_rescale(E_Client *ec)
    Eina_List *l;
 
    e_comp_wl_extension_fractional_scale_update(ec);
+   if (ec->comp_data->shell.surface)
+     _e_comp_wl_shell_size_hints_apply(ec);
    if (e_pixmap_usable_get(ec->pixmap))
      {
         memset(&state, 0, sizeof(state));
@@ -1659,6 +1806,19 @@ _e_comp_wl_client_rescale(E_Client *ec)
              else
                e_client_util_move_resize_without_frame(ec, ec->client.x, ec->client.y,
                                                        state.bw, state.bh);
+          }
+     }
+   if (e_comp->pointer && (ec == e_comp->pointer->client.ec))
+     {
+        struct wl_resource *res;
+        EINA_LIST_FOREACH(e_comp_wl->ptr.resources, l, res)
+          {
+             E_Comp_Wl_Pointer *ptr = wl_resource_get_user_data(res);
+             if (ptr && (ptr->cursor == ec) && ptr->entered)
+               {
+                  e_comp_wl_input_pointer_cursor_update(ptr);
+                  break;
+               }
           }
      }
    EINA_LIST_FOREACH(ec->comp_data->sub.list, l, sec)
@@ -1824,23 +1984,32 @@ _e_comp_wl_viewport_check(E_Client *ec, E_Comp_Wl_Surface_State *state)
 
         w = h, h = tmp;
      }
-   if ((vp->src_x + vp->src_w > wl_fixed_from_double((double)w / state->buffer_scale)) ||
-       (vp->src_y + vp->src_h > wl_fixed_from_double((double)h / state->buffer_scale)))
-     {
-        wl_resource_post_error(ec->comp_data->viewport_resource,
-                               WP_VIEWPORT_ERROR_OUT_OF_BUFFER,
-                               "source rectangle outside of the buffer");
-        return EINA_FALSE;
-     }
-   if ((!vp->dst_w) &&
-       ((wl_fixed_from_int(wl_fixed_to_int(vp->src_w)) != vp->src_w) ||
-        (wl_fixed_from_int(wl_fixed_to_int(vp->src_h)) != vp->src_h)))
-     {
-        wl_resource_post_error(ec->comp_data->viewport_resource,
-                               WP_VIEWPORT_ERROR_BAD_SIZE,
-                               "fractional source size without a destination");
-        return EINA_FALSE;
-     }
+   {
+      int bscale = (state->buffer_scale > 0) ? state->buffer_scale : 1;
+      double src_r = wl_fixed_to_double(vp->src_x) + wl_fixed_to_double(vp->src_w);
+      double src_b = wl_fixed_to_double(vp->src_y) + wl_fixed_to_double(vp->src_h);
+      struct wl_resource *err_res = ec->comp_data->viewport_resource ?: ec->comp_data->surface;
+
+      if ((src_r > ((double)w / bscale)) ||
+          (src_b > ((double)h / bscale)))
+        {
+           if (err_res)
+             wl_resource_post_error(err_res,
+                                    WP_VIEWPORT_ERROR_OUT_OF_BUFFER,
+                                    "source rectangle outside of the buffer");
+           return EINA_FALSE;
+        }
+      if ((!vp->dst_w) &&
+          ((wl_fixed_from_int(wl_fixed_to_int(vp->src_w)) != vp->src_w) ||
+           (wl_fixed_from_int(wl_fixed_to_int(vp->src_h)) != vp->src_h)))
+        {
+           if (err_res)
+             wl_resource_post_error(err_res,
+                                    WP_VIEWPORT_ERROR_BAD_SIZE,
+                                    "fractional source size without a destination");
+           return EINA_FALSE;
+        }
+   }
    return EINA_TRUE;
 }
 
@@ -1900,20 +2069,21 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
 
    if (ec->comp_data->shell.surface)
      {
-        int scale = e_comp_wl_client_scale_get(ec);
-
-        if (ec->comp_data->shell.set.min_size.w)
-          ec->icccm.min_w = ec->comp_data->shell.set.min_size.w * scale;
-        ec->comp_data->shell.set.min_size.w = 0;
-        if (ec->comp_data->shell.set.min_size.h)
-          ec->icccm.min_h = ec->comp_data->shell.set.min_size.h * scale;
-        ec->comp_data->shell.set.min_size.h = 0;
-        if (ec->comp_data->shell.set.max_size.w)
-          ec->icccm.max_w = ec->comp_data->shell.set.max_size.w * scale;
-        ec->comp_data->shell.set.max_size.w = 0;
-        if (ec->comp_data->shell.set.max_size.h)
-          ec->icccm.max_h = ec->comp_data->shell.set.max_size.h * scale;
-        ec->comp_data->shell.set.max_size.h = 0;
+        if (ec->comp_data->shell.set.min_size_set)
+          {
+             ec->comp_data->shell.min_size = ec->comp_data->shell.set.min_size;
+             ec->comp_data->shell.set.min_size.w = 0;
+             ec->comp_data->shell.set.min_size.h = 0;
+             ec->comp_data->shell.set.min_size_set = 0;
+          }
+        if (ec->comp_data->shell.set.max_size_set)
+          {
+             ec->comp_data->shell.max_size = ec->comp_data->shell.set.max_size;
+             ec->comp_data->shell.set.max_size.w = 0;
+             ec->comp_data->shell.set.max_size.h = 0;
+             ec->comp_data->shell.set.max_size_set = 0;
+          }
+        _e_comp_wl_shell_size_hints_apply(ec);
         if (ec->icccm.min_w && ec->icccm.max_w && (ec->icccm.min_w > ec->icccm.max_w))
           wl_resource_post_error(ec->comp_data->shell.surface,
                                WL_DISPLAY_ERROR_INVALID_OBJECT,
@@ -1971,8 +2141,9 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
               * off once, not on every remap. */
              if (first && (!ec->comp_data->geometry_placed))
                {
-                  x -= ec->comp_data->shell.window.x;
-                  y -= ec->comp_data->shell.window.y;
+                  int oscale = e_comp_wl_client_scale_get(ec);
+                  x -= _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.window.x, oscale);
+                  y -= _e_comp_wl_scale_mul_clamp(ec->comp_data->shell.window.y, oscale);
                   ec->comp_data->geometry_placed = 1;
                }
           }
@@ -2159,17 +2330,44 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
      }
    else if ((!e_comp->nocomp) && (ec->frame))
      {
-        int scale = ec->comp_data->buffer_scale;
+        int scale = (ec->comp_data->buffer_scale > 0) ? ec->comp_data->buffer_scale : 1;
+        int pw = 0, ph = 0;
 
+        e_pixmap_size_get(ec->pixmap, &pw, &ph);
         EINA_LIST_FREE(state->buffer_damages, dmg)
           {
-             e_comp_object_damage(ec->frame, dmg->x, dmg->y, dmg->w, dmg->h);
+             if ((dmg->w > 0) && (dmg->h > 0))
+               {
+                  int64_t x1 = dmg->x, y1 = dmg->y;
+                  int64_t x2 = x1 + dmg->w, y2 = y1 + dmg->h;
+
+                  if (x1 < 0) x1 = 0;
+                  if (y1 < 0) y1 = 0;
+                  if ((pw > 0) && (x2 > pw)) x2 = pw;
+                  if ((ph > 0) && (y2 > ph)) y2 = ph;
+                  if ((x2 > x1) && (y2 > y1))
+                    e_comp_object_damage(ec->frame, (int)x1, (int)y1,
+                                         (int)(x2 - x1), (int)(y2 - y1));
+               }
              eina_rectangle_free(dmg);
           }
         EINA_LIST_FREE(state->damages, dmg)
           {
-             e_comp_object_damage(ec->frame, dmg->x * scale, dmg->y * scale,
-                                  dmg->w * scale, dmg->h * scale);
+             if ((dmg->w > 0) && (dmg->h > 0))
+               {
+                  int64_t x1 = (int64_t)dmg->x * scale;
+                  int64_t y1 = (int64_t)dmg->y * scale;
+                  int64_t x2 = ((int64_t)dmg->x + dmg->w) * scale;
+                  int64_t y2 = ((int64_t)dmg->y + dmg->h) * scale;
+
+                  if (x1 < 0) x1 = 0;
+                  if (y1 < 0) y1 = 0;
+                  if ((pw > 0) && (x2 > pw)) x2 = pw;
+                  if ((ph > 0) && (y2 > ph)) y2 = ph;
+                  if ((x2 > x1) && (y2 > y1))
+                    e_comp_object_damage(ec->frame, (int)x1, (int)y1,
+                                         (int)(x2 - x1), (int)(y2 - y1));
+               }
              eina_rectangle_free(dmg);
           }
      }
@@ -2185,7 +2383,8 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
           {
              Eina_Rectangle *rect;
              Eina_Iterator *itr;
-             int scale = ec->comp_data->buffer_scale, pw = 0, ph = 0;
+             int scale = (ec->comp_data->buffer_scale > 0) ? ec->comp_data->buffer_scale : 1;
+             int pw = 0, ph = 0;
 
              /* This is seriously wrong and results in only the first
               * rectangle in the region being set, but in the usual
@@ -2198,12 +2397,20 @@ _e_comp_wl_surface_state_commit(E_Client *ec, E_Comp_Wl_Surface_State *state)
              itr = eina_tiler_iterator_new(state->opaque);
              EINA_ITERATOR_FOREACH(itr, rect)
                {
-                  Eina_Rectangle r;
+                  int64_t x1 = (int64_t)rect->x * scale;
+                  int64_t y1 = (int64_t)rect->y * scale;
+                  int64_t x2 = ((int64_t)rect->x + rect->w) * scale;
+                  int64_t y2 = ((int64_t)rect->y + rect->h) * scale;
 
-                  EINA_RECTANGLE_SET(&r, rect->x * scale, rect->y * scale,
-                                     rect->w * scale, rect->h * scale);
-                  E_RECTS_CLIP_TO_RECT(r.x, r.y, r.w, r.h, 0, 0, pw, ph);
-                  e_pixmap_image_opaque_set(ec->pixmap, r.x, r.y, r.w, r.h);
+                  if (x1 < 0) x1 = 0;
+                  if (y1 < 0) y1 = 0;
+                  if (x2 > pw) x2 = pw;
+                  if (y2 > ph) y2 = ph;
+                  if ((x2 > x1) && (y2 > y1))
+                    e_pixmap_image_opaque_set(ec->pixmap, (int)x1, (int)y1,
+                                              (int)(x2 - x1), (int)(y2 - y1));
+                  else
+                    e_pixmap_image_opaque_set(ec->pixmap, 0, 0, 0, 0);
                   break;
                }
 
@@ -2347,7 +2554,9 @@ _e_comp_wl_surface_cb_damage_buffer(struct wl_client *client EINA_UNUSED, struct
    Eina_Rectangle *dmg = NULL;
 
    if (!(ec = wl_resource_get_user_data(resource))) return;
-   if (e_object_is_del(E_OBJECT(ec))) return;
+   if (e_object_is_del(E_OBJECT(ec)) || (!ec->comp_data)) return;
+   if ((w <= 0) || (h <= 0)) return;
+   if (eina_list_count(ec->comp_data->pending.buffer_damages) >= 1024) return;
 
    if (!(dmg = eina_rectangle_new(x, y, w, h))) return;
 
@@ -2362,7 +2571,9 @@ _e_comp_wl_surface_cb_damage(struct wl_client *client EINA_UNUSED, struct wl_res
    Eina_Rectangle *dmg = NULL;
 
    if (!(ec = wl_resource_get_user_data(resource))) return;
-   if (e_object_is_del(E_OBJECT(ec))) return;
+   if (e_object_is_del(E_OBJECT(ec)) || (!ec->comp_data)) return;
+   if ((w <= 0) || (h <= 0)) return;
+   if (eina_list_count(ec->comp_data->pending.damages) >= 1024) return;
 
    if (!(dmg = eina_rectangle_new(x, y, w, h))) return;
 
@@ -3002,6 +3213,7 @@ _e_comp_wl_subsurface_cb_position_set(struct wl_client *client EINA_UNUSED, stru
 
    /* try to get the client from resource data */
    if (!(ec = wl_resource_get_user_data(resource))) return;
+   if (!ec->comp_data) return;
 
    if (!(sdata = ec->comp_data->sub.data)) return;
 
@@ -3093,6 +3305,7 @@ _e_comp_wl_subsurface_cb_sync_set(struct wl_client *client EINA_UNUSED, struct w
 
    /* try to get the client from resource data */
    if (!(ec = wl_resource_get_user_data(resource))) return;
+   if (!ec->comp_data) return;
 
    if (!(sdata = ec->comp_data->sub.data)) return;
 
@@ -3109,6 +3322,7 @@ _e_comp_wl_subsurface_cb_desync_set(struct wl_client *client EINA_UNUSED, struct
 
    /* try to get the client from resource data */
    if (!(ec = wl_resource_get_user_data(resource))) return;
+   if (!ec->comp_data) return;
 
    if (!(sdata = ec->comp_data->sub.data)) return;
 

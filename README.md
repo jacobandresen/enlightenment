@@ -1,6 +1,11 @@
 ![Enlightenment](/data/readme/enlightenment.png)
 # Enlightenment
 
+> **A personal fork.** This `rinzai` branch is Enlightenment as built for
+> [rinzai](https://github.com/jacobandresen/rinzai), with its own fixes and
+> defaults. It is not meant to be merged upstream (yet :D). For Enlightenment
+> itself, use the upstream project and report bugs there (below).
+
 ![Screenshot](/data/readme/screenshot.png)
 
 -----

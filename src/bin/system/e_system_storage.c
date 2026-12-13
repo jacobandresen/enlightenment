@@ -78,7 +78,7 @@ _mkdir(const char *path)
           {
              struct stat st;
 
-             if (stat(path, &st) == 0)
+             if (lstat(path, &st) == 0)
                {
                   if (!S_ISDIR(st.st_mode))
                     {
@@ -145,11 +145,10 @@ _store_is_triplet(const char *mnt, char *dirs[3])
    s2 = strchr(s, '/');
    if (s2) goto err; // different - if there is another / - even trailing
    for (s2 = s; *s2 != '\0'; s2++); // s2 - walk to nul byte end
-   dirs[1] = malloc(s2 - s + 1);
-   if (!dirs[1]) goto err;
-   memcpy(dirs[1], s, s2 - s);
-   dirs[1][s2 - s] = 0;
-   s = s2 + 1;
+   dirs[2] = malloc(s2 - s + 1);
+   if (!dirs[2]) goto err;
+   memcpy(dirs[2], s, s2 - s);
+   dirs[2][s2 - s] = 0;
 
    return EINA_TRUE;
 err:
@@ -231,7 +230,7 @@ _store_umount_verify(const char *mnt)
      }
    // 2nd path must be username
    if (!!strcmp(dirs[1], user_name)) goto err;
-   if (stat(mnt, &st) != 0) goto err;
+   if (lstat(mnt, &st) != 0) goto err;
    if (!S_ISDIR(st.st_mode)) goto err;
    if (st.st_uid != 0) goto err;
    if (st.st_gid != 0) goto err;
@@ -368,9 +367,9 @@ _cb_store_eject(void *data EINA_UNUSED, const char *params)
    char cmd0[512];
    char cmd[4096 + 512 + 128];
 
-   if (!_store_device_verify(params))
+   if ((!params) || (!_store_device_verify(params)))
      {
-        ERR("Invalid device [%s]\n", params);
+        ERR("Invalid device [%s]\n", params ? params : "(null)");
         return;
      }
 #if defined (__FreeBSD__) || defined (__OpenBSD__)
@@ -418,6 +417,7 @@ _cb_store_mount(void *data EINA_UNUSED, const char *params)
    char cmd1[(4096 * 2) + 1024 + 500];
    char cmd0[(4096 * 2) + 1024 + 500];
 
+   if (!params) return;
    if (sscanf(params, "%1023s %127s %4095s", dev, arg, mnt) == 3)
      {
         char *mnt2;
@@ -465,7 +465,7 @@ _cb_store_mount(void *data EINA_UNUSED, const char *params)
                       o_noatime ? ",noatime" : "",
                       o_relatime ? ",relatime" : "",
                       o_diratime ? ",diratime" : "");
-             snprintf(opt2, sizeof(opt2), "%s,iocharset=utf8,uid=%i", opt0, uid);
+             snprintf(opt2, sizeof(opt2), "%s,iocharset=utf8,uid=%u", opt0, (unsigned int)uid);
              snprintf(opt1, sizeof(opt1), "%s,iocharset=utf8", opt0);
              // opt2, opt1, opt0
              if ((snprintf(cmd2, sizeof(cmd2), "mount -o %s %s %s",
@@ -502,9 +502,9 @@ _cb_store_umount(void *data EINA_UNUSED, const char *params)
    // /media/user/xxx
    char cmd[4096];
 
-   if (!_store_umount_verify(params))
+   if ((!params) || (!_store_umount_verify(params)))
      {
-        ERR("Invalid mount [%s]\n", params);
+        ERR("Invalid mount [%s]\n", params ? params : "(null)");
         return;
      }
    if (snprintf(cmd, sizeof(cmd), "umount %s", params) < (int)(sizeof(cmd) - 1))

@@ -416,32 +416,50 @@ _e_qa_entry_relaunch_setup(E_Quick_Access_Entry *entry)
      }
 
    buf[0] = 0;
-   for (i = 0; i < entry->client->icccm.command.argc; i++)
-     {
-        if ((sizeof(buf) - strlen(buf)) <
-            (strlen(entry->client->icccm.command.argv[i]) - 2))
-          break;
-        strcat(buf, entry->client->icccm.command.argv[i]);
-        strcat(buf, " ");
-     }
+   {
+      size_t cur_len = 0;
+      for (i = 0; i < entry->client->icccm.command.argc; i++)
+        {
+           const char *arg = entry->client->icccm.command.argv[i];
+           size_t alen;
+
+           if (!arg) continue;
+           alen = strlen(arg);
+           if ((alen >= sizeof(buf) - cur_len) ||
+               (alen + 2 > sizeof(buf) - cur_len))
+             break;
+           memcpy(buf + cur_len, arg, alen);
+           cur_len += alen;
+           buf[cur_len++] = ' ';
+           buf[cur_len] = '\0';
+        }
+   }
    name = entry->name;
-   entry->name = eina_stringshare_printf("e-%s-%u", entry->name, entry->client->netwm.pid);
-   while (i)
-     {
-        i = 0;
-        EINA_LIST_FOREACH(qa_config->entries, l, e)
-          {
-             if (e == entry) continue;
-             if (e->class != entry->class) continue;
-             if ((e->name == entry->name) || (e->id == entry->name))
-               {
-                  eina_stringshare_del(entry->name);
-                  entry->name = eina_stringshare_printf("e-%s-%u%d", entry->name, entry->client->netwm.pid, i);
-                  i++;
-                  break;
-               }
-          }
-     }
+   entry->name = eina_stringshare_printf("e-%s-%u", name ? name : "", entry->client->netwm.pid);
+   {
+      int suffix = 0;
+      Eina_Bool collision = EINA_TRUE;
+      while (collision)
+        {
+           collision = EINA_FALSE;
+           EINA_LIST_FOREACH(qa_config->entries, l, e)
+             {
+                if (e == entry) continue;
+                if (e->class != entry->class) continue;
+                if ((e->name == entry->name) || (e->id == entry->name))
+                  {
+                     suffix++;
+                     eina_stringshare_del(entry->name);
+                     entry->name = eina_stringshare_printf("e-%s-%u%d",
+                                                           name ? name : "",
+                                                           entry->client->netwm.pid,
+                                                           suffix);
+                     collision = EINA_TRUE;
+                     break;
+                  }
+             }
+        }
+   }
    eina_stringshare_del(name);
    entry->cmd = eina_stringshare_printf("%s %s \"%s\"", buf, opt, entry->name);
    entry->config.relaunch = 1;

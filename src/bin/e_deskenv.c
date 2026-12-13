@@ -1,10 +1,13 @@
 #include "e.h"
+#ifndef HAVE_WAYLAND_ONLY
+# include <sys/wait.h>
+#endif
 
 EINTERN int
 e_deskenv_init(void)
 {
 #ifndef HAVE_WAYLAND_ONLY
-   char buf[PATH_MAX], buf2[PATH_MAX + sizeof("xrdb -override ")];
+   char buf[PATH_MAX];
 
    // run xdrb -load .Xdefaults & .Xresources
    // NOTE: one day we should replace this with an e based config + service
@@ -22,9 +25,22 @@ e_deskenv_init(void)
         if (exists)
           {
 #if 1
-             snprintf(buf2, sizeof(buf2), "xrdb -override %s", buf);
-             if (system(buf2) != 0)
-               L("Execution of [%s] did not exit cleanly", buf2);
+             pid_t pid = fork();
+             if (pid == 0)
+               {
+                  char *argv[] = { "xrdb", "-override", buf, NULL };
+                  execvp("xrdb", argv);
+                  _exit(127);
+               }
+             else if (pid > 0)
+               {
+                  int status = 0;
+                  while (waitpid(pid, &status, 0) < 0 && errno == EINTR);
+                  if (!WIFEXITED(status) || (WEXITSTATUS(status) != 0))
+                    L("Execution of [xrdb -override %s] did not exit cleanly", buf);
+               }
+             else
+               L("Failed to fork for [xrdb -override %s]", buf);
 #else
              // while this SHOULD work.. it ends up with mysterious problems
              // inside xlib that i seem to not be able to trap easily...
@@ -63,12 +79,15 @@ e_deskenv_xmodmap_run(void)
 {
 #ifndef HAVE_WAYLAND_ONLY
    char buf[PATH_MAX], buf2[PATH_MAX + sizeof("xmodmap ")];
+   const char *esc;
    // load ~/.Xmodmap
    // NOTE: one day we should replace this with an e based config + service
    if (!e_config->deskenv.load_xmodmap) return;
    e_user_homedir_concat(buf, sizeof(buf), ".Xmodmap");
    if (!ecore_file_exists(buf)) return;
-   snprintf(buf2, sizeof(buf2), "xmodmap %s", buf);
+   esc = e_util_filename_escape(buf);
+   if (!esc) return;
+   snprintf(buf2, sizeof(buf2), "xmodmap %s", esc);
    ecore_exe_run(buf2, NULL);
 #endif
 }

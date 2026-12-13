@@ -64,16 +64,17 @@ is_good(int fd)
 
   // get type of event supported
   memset(bit, 0, sizeof(bit));
-  if (ioctl(fd, EVIOCGBIT(0, sizeof(bit[0])), bit[0]) < 0) return -1;
-  for (type = 0; type < EV_CNT; type++)
+  if (ioctl(fd, EVIOCGBIT(0, sizeof(bit[0])), bit[0]) < 0) return EINA_FALSE;
+  for (type = 1; type < EV_CNT; type++)
     {
       if (!HASBIT(type, bit[0])) continue; // skip
       for (i = 0; i < (sizeof(devmap) / sizeof(devmap[0])); i++)
         {
           if (devmap[i].type != type) continue; // skip
           // get every code supported
-          memset(bit, 0, sizeof(bit));
-          ioctl(fd, EVIOCGBIT(type, sizeof(bit[type])), bit[type]);
+          memset(bit[type], 0, sizeof(bit[type]));
+          if (ioctl(fd, EVIOCGBIT(type, sizeof(bit[type])), bit[type]) < 0)
+            continue;
           if (HASBIT(devmap[i].code, bit[type])) return EINA_TRUE;
         }
     }
@@ -170,7 +171,8 @@ dev_add(const char *file)
   d = calloc(1, sizeof(Dev));
   if (!d) goto err;
   d->fd = fd;
-  if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0) d->name = strdup(name);
+  memset(name, 0, sizeof(name));
+  if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0) d->name = strdup(name);
   d->file = strdup(file);
   if (!d->file) goto err;
   d->handler = ecore_main_fd_handler_add(d->fd, ECORE_FD_READ,

@@ -634,12 +634,18 @@ _e_xdg_shell_surface_configure_send(struct wl_resource *resource, uint32_t edges
      {
         E_Shell_Data *shd;
         uint32_t serial;
+        int pw, ph;
 
+        if (!ec->parent) return;
         shd = ec->comp_data->shell.data;
         serial = wl_display_next_serial(e_comp_wl->wl.disp);
+        pw = (width ?: ec->w) / scale;
+        ph = (height ?: ec->h) / scale;
+        if (pw < 1) pw = 1;
+        if (ph < 1) ph = 1;
         xdg_popup_send_configure(resource,
                                 (ec->x - ec->parent->x) / scale, (ec->y - ec->parent->y) / scale,
-                                (width ?: ec->w) / scale, (height ?: ec->h) / scale);
+                                pw, ph);
         xdg_surface_send_configure(shd->surface, serial);
         ec->comp_data->need_xdg_configure = 0;
         return;
@@ -848,7 +854,6 @@ static void
 _e_xdg_surface_cb_window_geometry_set(struct wl_client *client EINA_UNUSED, struct wl_resource *resource, int32_t x, int32_t y, int32_t w, int32_t h)
 {
    E_Client *ec;
-   int scale;
 
    ec = wl_resource_get_user_data(resource);
    if (!ec)
@@ -858,10 +863,8 @@ _e_xdg_surface_cb_window_geometry_set(struct wl_client *client EINA_UNUSED, stru
         return;
      }
    if (e_object_is_del(E_OBJECT(ec))) return;
-   /* Kept in canvas pixels, like the frame geometry it sets. */
-   scale = e_comp_wl_client_scale_get(ec);
-   EINA_RECTANGLE_SET(&ec->comp_data->shell.window,
-                      x * scale, y * scale, w * scale, h * scale);
+   /* Kept in surface-local units so output scale changes rescale it cleanly. */
+   EINA_RECTANGLE_SET(&ec->comp_data->shell.window, x, y, w, h);
    //DBG("XDG_SHELL: Window Geom Set: %d \t%d %d, %d %d", wl_resource_get_id(resource), x, y, w, h);
 }
 
@@ -944,7 +947,11 @@ _e_xdg_toplevel_cb_maximized_unset(struct wl_client *client EINA_UNUSED, struct 
         if (e_config->window_maximize_animate && (!ec->maximize_anims_disabled))
           w = ec->w, h = ec->h;
         else if ((shd) && (shd->unmax_w) && (shd->unmax_h))
-          w = shd->unmax_w, h = shd->unmax_h;
+          {
+             int scale = e_comp_wl_client_scale_get(ec);
+             w = shd->unmax_w * scale;
+             h = shd->unmax_h * scale;
+          }
         else
           w = ec->saved.w, h = ec->saved.h;
      }
@@ -1189,25 +1196,42 @@ _apply_positioner_slide(E_Client *ec, Positioner *p, int zx, int zy, int zw, int
    return !CONSTRAINED(ec, ec->x, ec->y);
 }
 
+static inline int
+_xdg_scale_mul_clamp(int val, int scale)
+{
+   int64_t r = (int64_t)val * (int64_t)scale;
+   if (r > INT_MAX / 2) return INT_MAX / 2;
+   if (r < INT_MIN / 2) return INT_MIN / 2;
+   return (int)r;
+}
+
 static void
 _apply_positioner(E_Client *ec, Positioner *p)
 {
    int x, y;
    int zx, zy, zw, zh;
    Positioner scaled;
-   int scale = e_comp_wl_client_scale_get(ec);
+   E_Zone *zone;
+   int scale;
+
+   if ((!ec) || (!ec->parent)) return;
+   zone = ec->parent->zone ?: ec->zone;
+   if (!zone) return;
+
+   scale = e_comp_wl_client_scale_get(ec);
+   if (scale < 1) scale = 1;
 
    /* A positioner can be shared by several popups, so it is scaled into a
-    * copy. */
+    * copy. Clamp to avoid signed integer overflow on HiDPI outputs. */
    scaled = *p;
-   scaled.size.w *= scale;
-   scaled.size.h *= scale;
-   scaled.anchor_rect.x *= scale;
-   scaled.anchor_rect.y *= scale;
-   scaled.anchor_rect.w *= scale;
-   scaled.anchor_rect.h *= scale;
-   scaled.offset.x *= scale;
-   scaled.offset.y *= scale;
+   scaled.size.w = _xdg_scale_mul_clamp(scaled.size.w, scale);
+   scaled.size.h = _xdg_scale_mul_clamp(scaled.size.h, scale);
+   scaled.anchor_rect.x = _xdg_scale_mul_clamp(scaled.anchor_rect.x, scale);
+   scaled.anchor_rect.y = _xdg_scale_mul_clamp(scaled.anchor_rect.y, scale);
+   scaled.anchor_rect.w = _xdg_scale_mul_clamp(scaled.anchor_rect.w, scale);
+   scaled.anchor_rect.h = _xdg_scale_mul_clamp(scaled.anchor_rect.h, scale);
+   scaled.offset.x = _xdg_scale_mul_clamp(scaled.offset.x, scale);
+   scaled.offset.y = _xdg_scale_mul_clamp(scaled.offset.y, scale);
    p = &scaled;
 
    /* apply base geometry:
@@ -1216,7 +1240,7 @@ _apply_positioner(E_Client *ec, Positioner *p)
    x = ec->x = ec->parent->x + p->offset.x;
    y = ec->y = ec->parent->y + p->offset.y;
 
-   if (p->size.w && p->size.h)
+   if ((p->size.w > 0) && (p->size.h > 0))
      {
         ec->w = p->size.w;
         ec->h = p->size.h;
@@ -1230,7 +1254,7 @@ _apply_positioner(E_Client *ec, Positioner *p)
    ec->x = _apply_positioner_x(x, p, 0);
    ec->y = _apply_positioner_y(y, p, 0);
 
-   e_zone_useful_geometry_get(ec->parent->zone, &zx, &zy, &zw, &zh);
+   e_zone_useful_geometry_get(zone, &zx, &zy, &zw, &zh);
 
    if (!CONSTRAINED(ec, ec->x, ec->y)) return;
 
@@ -1260,7 +1284,7 @@ _apply_positioner(E_Client *ec, Positioner *p)
      }
    if (!CONSTRAINED(ec, ec->x, ec->y)) return;
    if (_apply_positioner_slide(ec, p, zx, zy, zw, zh)) return;
-   _apply_positioner_slide(ec, p, ec->zone->x, ec->zone->y, ec->zone->w, ec->zone->h);
+   _apply_positioner_slide(ec, p, zone->x, zone->y, zone->w, zone->h);
 
    if (!CONSTRAINED(ec, ec->x, ec->y)) return;
 
@@ -1271,7 +1295,9 @@ _apply_positioner(E_Client *ec, Positioner *p)
         int r = ec->x + ec->w;
 
         if (ec->x < zx) ec->x = zx;
+        if (ec->x >= zx + zw) ec->x = zx + zw - 1;
         ec->w = MIN(r, zx + zw) - ec->x;
+        if (ec->w < scale) ec->w = scale;
         e_client_resize_limit(ec, &ec->w, &ec->h);
         ec->changes.size = 1;
         if (!CONSTRAINED(ec, ec->x, ec->y)) return;
@@ -1282,7 +1308,9 @@ _apply_positioner(E_Client *ec, Positioner *p)
         int b = ec->y + ec->h;
 
         if (ec->y < zy) ec->y = zy;
+        if (ec->y >= zy + zh) ec->y = zy + zh - 1;
         ec->h = MIN(b, zy + zh) - ec->y;
+        if (ec->h < scale) ec->h = scale;
         e_client_resize_limit(ec, &ec->w, &ec->h);
         ec->changes.size = 1;
      }
@@ -1586,8 +1614,9 @@ _e_xdg_toplevel_cb_max_size_set(struct wl_client *client EINA_UNUSED, struct wl_
                                "No Client For Shell Surface");
         return;
      }
-   ec->comp_data->shell.set.max_size.w = width;
-   ec->comp_data->shell.set.max_size.h = height;
+   ec->comp_data->shell.set.max_size.w = (width > 0) ? width : 0;
+   ec->comp_data->shell.set.max_size.h = (height > 0) ? height : 0;
+   ec->comp_data->shell.set.max_size_set = 1;
 }
 
 static void
@@ -1602,8 +1631,9 @@ _e_xdg_toplevel_cb_min_size_set(struct wl_client *client EINA_UNUSED, struct wl_
                                "No Client For Shell Surface");
         return;
      }
-   ec->comp_data->shell.set.min_size.w = width;
-   ec->comp_data->shell.set.min_size.h = height;
+   ec->comp_data->shell.set.min_size.w = (width > 0) ? width : 0;
+   ec->comp_data->shell.set.min_size.h = (height > 0) ? height : 0;
+   ec->comp_data->shell.set.min_size_set = 1;
 }
 
 static const struct xdg_toplevel_interface _e_xdg_toplevel_interface = {

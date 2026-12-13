@@ -1178,42 +1178,43 @@ static Evas_Object *
 _dialog_scrolltext_create(Evas *evas, char *title, Ecore_Exe_Event_Data_Line *lines)
 {
    Evas_Object *obj, *os;
-   char *text;
-   char *trunc_note = _("***The remaining output has been truncated. Save the output to view.***\n");
-   int tlen, max_lines, i;
+   Eina_Strbuf *sbuf;
+   const char *trunc_note = _("***The remaining output has been truncated. Save the output to view.***\n");
+   size_t tlen = 0;
+   int i;
 
    os = e_widget_framelist_add(evas, _(title), 0);
 
    obj = e_widget_textblock_add(evas);
 
-   tlen = 0;
-   for (i = 0; lines[i].line; i++)
+   sbuf = eina_strbuf_new();
+   if (sbuf && lines)
      {
-        tlen += lines[i].size + 1;
-        /* When the program output is extraordinarily long, it can cause
-         * significant delays during text rendering. Limit to a fixed
-         * number of characters. */
-        if (tlen > MAX_OUTPUT_CHARACTERS)
+        for (i = 0; lines[i].line; i++)
           {
-             tlen -= lines[i].size + 1;
-             tlen += strlen(trunc_note);
-             break;
+             size_t lsize = (lines[i].size > 0) ? (size_t)lines[i].size : strlen(lines[i].line);
+             /* When the program output is extraordinarily long, it can cause
+              * significant delays during text rendering. Limit to a fixed
+              * number of characters without integer overflow. */
+             if ((lsize >= (size_t)MAX_OUTPUT_CHARACTERS) ||
+                 (tlen + lsize + 1 > (size_t)MAX_OUTPUT_CHARACTERS))
+               {
+                  eina_strbuf_append(sbuf, trunc_note);
+                  break;
+               }
+             eina_strbuf_append_length(sbuf, lines[i].line, lsize);
+             eina_strbuf_append_char(sbuf, '\n');
+             tlen += lsize + 1;
           }
+        e_widget_textblock_plain_set(obj, eina_strbuf_string_get(sbuf));
+        eina_strbuf_free(sbuf);
      }
-   max_lines = i;
-   text = alloca(tlen + 1);
-
-   text[0] = 0;
-   for (i = 0; i < max_lines; i++)
+   else
      {
-        strcat(text, lines[i].line);
-        strcat(text, "\n");
+        if (sbuf) eina_strbuf_free(sbuf);
+        e_widget_textblock_plain_set(obj, "");
      }
 
-   /* Append the warning about truncated output. */
-   if (lines[max_lines].line) strcat(text, trunc_note);
-
-   e_widget_textblock_plain_set(obj, text);
    e_widget_size_min_set(obj, 240, 120);
 
    e_widget_framelist_object_append(os, obj);
@@ -1352,17 +1353,21 @@ _dialog_save_cb(void *data EINA_UNUSED, void *data2)
 {
    E_Config_Dialog_Data *cfdata;
    FILE *f;
-   char *text;
-   char buf[1024];
-   char buffer[4096];
+   char buf[PATH_MAX];
    int read_length = 0;
-   int i, tlen;
+   int i;
 
    cfdata = data2;
+   if (!cfdata) return;
 
-   if (cfdata->desktop)
-     snprintf(buf, sizeof(buf), "%s/%s.log", e_user_homedir_get(),
-              e_util_filename_escape(cfdata->desktop->name));
+   if (cfdata->desktop && cfdata->desktop->name && cfdata->desktop->name[0])
+     {
+        const char *base = ecore_file_file_get(cfdata->desktop->name);
+        const char *esc = (base && base[0] && strcmp(base, ".") && strcmp(base, ".."))
+          ? e_util_filename_escape(base) : NULL;
+        snprintf(buf, sizeof(buf), "%s/%s.log", e_user_homedir_get(),
+                 (esc && esc[0]) ? esc : "Error");
+     }
    else
      snprintf(buf, sizeof(buf), "%s/%s.log", e_user_homedir_get(),
               "Error");
@@ -1370,67 +1375,35 @@ _dialog_save_cb(void *data EINA_UNUSED, void *data2)
    if (!f) return;
 
    if (cfdata->exit)
-     {
-        snprintf(buffer, sizeof(buffer), "Error Information:\n\t%s\n\n",
-                 cfdata->exit);
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
-     }
+     fprintf(f, "Error Information:\n\t%s\n\n", cfdata->exit);
    if (cfdata->signal)
-     {
-        snprintf(buffer, sizeof(buffer), "Error Signal Information:\n\t%s\n\n",
-                 cfdata->signal);
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
-     }
+     fprintf(f, "Error Signal Information:\n\t%s\n\n", cfdata->signal);
 
    if (cfdata->read) read_length = cfdata->read->size;
 
-   if (read_length)
+   if (read_length && cfdata->read->lines)
      {
-        tlen = 0;
+        fputs("Output Data:\n", f);
         for (i = 0; cfdata->read->lines[i].line; i++)
-          tlen += cfdata->read->lines[i].size + 2;
-        text = alloca(tlen + 1);
-        text[0] = 0;
-        for (i = 0; cfdata->read->lines[i].line; i++)
-          {
-             strcat(text, "\t");
-             strcat(text, cfdata->read->lines[i].line);
-             strcat(text, "\n");
-          }
-        snprintf(buffer, sizeof(buffer), "Output Data:\n%s\n\n", text);
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
+          fprintf(f, "\t%s\n", cfdata->read->lines[i].line);
+        fputs("\n\n", f);
      }
    else
-     {
-        snprintf(buffer, sizeof(buffer), "Output Data:\n\tThere was no output\n\n");
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
-     }
+     fputs("Output Data:\n\tThere was no output\n\n", f);
 
    /* Reusing this var */
    read_length = 0;
    if (cfdata->error) read_length = cfdata->error->size;
 
-   if (read_length)
+   if (read_length && cfdata->error->lines)
      {
-        tlen = 0;
+        fputs("Error Logs:\n", f);
         for (i = 0; cfdata->error->lines[i].line; i++)
-          tlen += cfdata->error->lines[i].size + 1;
-        text = alloca(tlen + 1);
-        text[0] = 0;
-        for (i = 0; cfdata->error->lines[i].line; i++)
-          {
-             strcat(text, "\t");
-             strcat(text, cfdata->error->lines[i].line);
-             strcat(text, "\n");
-          }
-        snprintf(buffer, sizeof(buffer), "Error Logs:\n%s\n", text);
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
+          fprintf(f, "\t%s\n", cfdata->error->lines[i].line);
+        fputc('\n', f);
      }
    else
-     {
-        snprintf(buffer, sizeof(buffer), "Error Logs:\n\tThere was no error message\n");
-        fwrite(buffer, sizeof(char), strlen(buffer), f);
-     }
+     fputs("Error Logs:\n\tThere was no error message\n", f);
 
    fclose(f);
 }

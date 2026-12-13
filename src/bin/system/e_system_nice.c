@@ -38,7 +38,7 @@ _parse_proc_stat(FILE *f, int *pid_out, int *ppid_out)
 }
 
 static void
-_pri_adj(int pid, int pri, Mode mode)
+_pri_adj_depth(int pid, int pri, Mode mode, int depth)
 {
   Eina_List *files;
   char *file, buf[PATH_MAX];
@@ -47,10 +47,13 @@ _pri_adj(int pid, int pri, Mode mode)
   int fd;
   struct stat st;
 
+  if (depth > 64) return;
   if (!_pid_owned_by_caller(pid)) return;
   errno = 0;
   oldpri = getpriority(PRIO_PROCESS, pid);
   if ((oldpri == -1) && errno) return;
+  if (pri > 40) pri = 40;
+  else if (pri < -40) pri = -40;
   if      (mode == SET)  newpri = pri;
   else if (mode == ADJ)  newpri = oldpri + pri;
   if      (newpri >  19) newpri =  19; // lowest pri
@@ -83,7 +86,7 @@ _pri_adj(int pid, int pri, Mode mode)
                             {
                               fclose(f);
                               f = NULL;
-                              _pri_adj(pid2, pri, mode);
+                              _pri_adj_depth(pid2, pri, mode, depth + 1);
                             }
                           if (f) fclose(f);
                         }
@@ -94,6 +97,12 @@ _pri_adj(int pid, int pri, Mode mode)
         }
       free(file);
     }
+}
+
+static void
+_pri_adj(int pid, int pri, Mode mode)
+{
+  _pri_adj_depth(pid, pri, mode, 0);
 }
 static void
 _cb_nice_set(void *data EINA_UNUSED, const char *params)

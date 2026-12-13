@@ -270,15 +270,23 @@ _create_data(E_Dialog *cfd, E_Client *ec)
    if (cfdata->client->icccm.command.argv)
      {
         int i;
+        size_t cur_len = 0;
 
         buf[0] = 0;
         for (i = 0; i < cfdata->client->icccm.command.argc; i++)
           {
-             if ((sizeof(buf) - strlen(buf)) <
-                 (strlen(cfdata->client->icccm.command.argv[i]) - 2))
+             const char *arg = cfdata->client->icccm.command.argv[i];
+             size_t alen;
+
+             if (!arg) continue;
+             alen = strlen(arg);
+             if ((alen >= sizeof(buf) - cur_len) ||
+                 (alen + 2 > sizeof(buf) - cur_len))
                break;
-             strcat(buf, cfdata->client->icccm.command.argv[i]);
-             strcat(buf, " ");
+             memcpy(buf + cur_len, arg, alen);
+             cur_len += alen;
+             buf[cur_len++] = ' ';
+             buf[cur_len] = '\0';
           }
         cfdata->icccm.command = strdup(buf);
      }

@@ -86,7 +86,9 @@ e_int_config_randr2(Evas_Object *parent EINA_UNUSED, const char *params)
 static double
 _multiplier_for_scale(double scale)
 {
-   return scale / elm_config_scale_get();
+   double base = elm_config_scale_get();
+
+   return (base > 0.0) ? (scale / base) : scale;
 }
 
 static double

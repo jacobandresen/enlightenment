@@ -59,6 +59,11 @@ _cb_l2ping(void *data EINA_UNUSED, Ecore_Thread *th EINA_UNUSED)
         ERR("l2ping: Can't create socket\n");
         return;
      }
+   if (fd >= FD_SETSIZE)
+     {
+        ERR("l2ping: Socket fd %i exceeds FD_SETSIZE\n", fd);
+        goto err;
+     }
 
    // bind to local address
    _l2ping_l2addr_init(&ad);
@@ -84,9 +89,10 @@ _cb_l2ping(void *data EINA_UNUSED, Ecore_Thread *th EINA_UNUSED)
    SETUP_TIMEOUT(tv, a);
    start = ecore_time_get();
    err = select(fd + 1, &rfds, &wfds, &exfds, &tv);
-   if (err == 0)
+   if (err <= 0)
      {
-        ERR("l2ping: Connect timeout [%s]\n", a->dev);
+        ERR("l2ping: Connect %s [%s]\n",
+            (err == 0) ? "timeout" : "failed", a->dev);
         goto err;
      }
 
@@ -130,6 +136,7 @@ _cb_l2ping(void *data EINA_UNUSED, Ecore_Thread *th EINA_UNUSED)
              goto err;
           }
 
+        memset(buf2, 0, sizeof(buf2));
         err = recv(fd, buf2, L2CAP_CMD_HDR_SIZE + size, 0);
         if (err == 0)
           {
@@ -139,6 +146,11 @@ _cb_l2ping(void *data EINA_UNUSED, Ecore_Thread *th EINA_UNUSED)
         else if (err < 0)
           {
              ERR("l2ping: Recv [%s] failed\n", a->dev);
+             goto err;
+          }
+        if (err < (int)L2CAP_CMD_HDR_SIZE)
+          {
+             ERR("l2ping: Short packet (%i bytes) from [%s]\n", err, a->dev);
              goto err;
           }
 
@@ -151,10 +163,10 @@ _cb_l2ping(void *data EINA_UNUSED, Ecore_Thread *th EINA_UNUSED)
              ERR("l2ping: [%s] doesn't do echo\n", a->dev);
              goto err;
           }
-        if (cmd->len != size)
+        if ((cmd->len != size) || (err < L2CAP_CMD_HDR_SIZE + size))
           {
-             ERR("l2ping: Size %i echo for [%s] does not match %i\n",
-                 (int)cmd->len, a->dev, (int)size);
+             ERR("l2ping: Size %i (recv %i) echo for [%s] does not match %i\n",
+                 (int)cmd->len, err, a->dev, (int)size);
              goto err;
           }
         if (memcmp(buf1 + L2CAP_CMD_HDR_SIZE, buf2 + L2CAP_CMD_HDR_SIZE,

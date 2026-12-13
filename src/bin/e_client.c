@@ -3131,12 +3131,12 @@ e_client_mouse_move(E_Client *ec, Evas_Point *output)
           }
         else if (ec->zone)
           {
-             int dx, dy;
+             int dx, dy, resist;
 
              dx = ec->drag.x - output->x;
              dy = ec->drag.y - output->y;
-             if (((dx * dx) + (dy * dy)) >
-                 (e_config->drag_resist * e_config->drag_resist))
+             resist = (int)lround((double)e_config->drag_resist * e_scale);
+             if (((dx * dx) + (dy * dy)) > (resist * resist))
                {
                   /* start drag! */
                   if (

@@ -15,7 +15,11 @@ static Eina_Semaphore _worker_sem;
 static void
 _light_set(Light *lig, int val)
 { // val == 0->1000
-   int nval = ((lig->max * val) + 500) / 1000;
+   int nval;
+
+   if (val < 0) val = 0;
+   else if (val > 1000) val = 1000;
+   nval = (int)((((int64_t)lig->max * (int64_t)val) + 500) / 1000);
    if (nval < 0) nval = 0;
    else if (nval > lig->max) nval = lig->max;
    lig->val = nval;
@@ -340,7 +344,7 @@ _cb_bklight_list(void *data EINA_UNUSED, const char *params EINA_UNUSED)
           }
      }
    eina_lock_release(&_devices_lock);
-   e_system_inout_command_send("bklight-list", "%s", rep);
+   e_system_inout_command_send("bklight-list", "%s", rep ? rep : "");
    free(rep);
 }
 

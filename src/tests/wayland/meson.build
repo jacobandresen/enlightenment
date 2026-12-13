@@ -103,6 +103,8 @@ wl_protocol_tests = [
   ['buffer-transform', 'test_buffer_transform.c'],
   ['viewporter', 'test_viewporter.c'],
   ['fractional-scale', 'test_fractional_scale.c'],
+  ['hidpi-hardening', 'test_hidpi_hardening.c'],
+  ['security-hardening', 'test_security_hardening.c'],
   ['single-pixel-buffer', 'test_single_pixel_buffer.c'],
   ['activation', 'test_activation.c'],
   ['activation-expiry', 'test_activation.c',

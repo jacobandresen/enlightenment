@@ -2234,14 +2234,15 @@ _evry_cb_key_down(void *data, int type EINA_UNUSED, void *event)
      }
    else if ((ev->compose && !(ev->modifiers & ECORE_EVENT_MODIFIER_ALT)))
      {
-        unsigned int len = strlen(s->inp);
+        size_t len = strlen(s->inp);
+        size_t clen = strlen(ev->compose);
 
         if (len == 0 && (evry_view_toggle(s, ev->compose)))
           goto end;
 
-        if (len < (INPUTLEN - strlen(ev->compose)))
+        if ((clen < INPUTLEN) && (len < (INPUTLEN - clen)))
           {
-             strcat(s->inp, ev->compose);
+             eina_strlcat(s->inp, ev->compose, INPUTLEN);
 
              _evry_update(sel, 1);
           }
@@ -2903,7 +2904,8 @@ _evry_matches_update(Evry_Selector *sel, int async)
                   s->inp[0] = ':';
 
                   if (s->inp[len_trigger])
-                    strcpy(s->inp + 1, s->inp + len_trigger);
+                    memmove(s->inp + 1, s->inp + len_trigger,
+                            strlen(s->inp + len_trigger) + 1);
                   else
                     s->inp[1] = 0;
                }

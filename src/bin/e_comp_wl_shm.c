@@ -115,7 +115,10 @@ _e_comp_wl_shm_handler_install(void)
    eina_mmap_safety_enabled_set(EINA_TRUE);
 
    if (!eina_spinlock_new(&_shm_lock)) return EINA_FALSE;
-   _shm_page_size = (uintptr_t)sysconf(_SC_PAGESIZE);
+   {
+      long ps = sysconf(_SC_PAGESIZE);
+      _shm_page_size = (ps > 0) ? (uintptr_t)ps : 4096;
+   }
 
    memset(&sa, 0, sizeof(sa));
    sa.sa_sigaction = _e_comp_wl_shm_sigbus;
@@ -176,13 +179,27 @@ e_comp_wl_shm_guard_add(struct wl_shm_pool *pool, E_Comp_Wl_Buffer *buffer)
    E_Comp_Wl_Shm_Pool_Guard *guard;
    E_Comp_Wl_Shm_Range *range;
    struct wl_shm_buffer *shm = buffer->shm_buffer;
+   int32_t stride, height;
+   size_t bytes;
 
    if (!_e_comp_wl_shm_handler_install()) return;
+   if ((!pool) || (!shm)) return;
+
+   stride = wl_shm_buffer_get_stride(shm);
+   height = wl_shm_buffer_get_height(shm);
+   if ((stride <= 0) || (height <= 0)) return;
+   if ((size_t)stride > SIZE_MAX / (size_t)height) return;
+   bytes = (size_t)stride * (size_t)height;
 
    range = E_NEW(E_Comp_Wl_Shm_Range, 1);
+   if (!range) return;
    range->start = (uintptr_t)wl_shm_buffer_get_data(shm);
-   range->end = range->start +
-     ((size_t)wl_shm_buffer_get_stride(shm) * (size_t)wl_shm_buffer_get_height(shm));
+   if (range->start > UINTPTR_MAX - bytes)
+     {
+        free(range);
+        return;
+     }
+   range->end = range->start + bytes;
    range->buffer = buffer->resource;
    range->buffer_destroy.notify = _e_comp_wl_shm_cb_buffer_destroy;
    wl_resource_add_destroy_listener(buffer->resource, &range->buffer_destroy);
@@ -192,6 +209,13 @@ e_comp_wl_shm_guard_add(struct wl_shm_pool *pool, E_Comp_Wl_Buffer *buffer)
    if (!guard)
      {
         guard = E_NEW(E_Comp_Wl_Shm_Pool_Guard, 1);
+        if (!guard)
+          {
+             eina_spinlock_release(&_shm_lock);
+             wl_list_remove(&range->buffer_destroy.link);
+             free(range);
+             return;
+          }
         guard->pool = pool;
         _shm_pool_guards = eina_list_append(_shm_pool_guards, guard);
      }

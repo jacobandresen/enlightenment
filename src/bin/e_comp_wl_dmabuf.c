@@ -319,6 +319,23 @@ params_create_common(struct wl_client *client, struct wl_resource *params_resour
      {
         off_t size;
 
+        if (buffer->attributes.stride[i] == 0)
+          {
+             wl_resource_post_error(params_resource,
+                                    ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,
+                                    "zero stride for plane %i", i);
+             goto err_out;
+          }
+
+        if ((i > 0) &&
+            (buffer->attributes.modifier[i] != buffer->attributes.modifier[0]))
+          {
+             wl_resource_post_error(params_resource,
+                                    ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_INVALID_FORMAT,
+                                    "inconsistent modifiers across planes");
+             goto err_out;
+          }
+
         if ((uint64_t) buffer->attributes.offset[i] + buffer->attributes.stride[i] > UINT32_MAX) {
            wl_resource_post_error(params_resource,
                                   ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,
@@ -328,7 +345,7 @@ params_create_common(struct wl_client *client, struct wl_resource *params_resour
 
         if (i == 0 &&
             (uint64_t) buffer->attributes.offset[i] +
-            (uint64_t) buffer->attributes.stride[i] * height > UINT32_MAX)
+            (uint64_t) buffer->attributes.stride[i] * (uint64_t) height > UINT32_MAX)
           {
              wl_resource_post_error(params_resource,
                                     ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,
@@ -341,20 +358,20 @@ params_create_common(struct wl_client *client, struct wl_resource *params_resour
         size = lseek(buffer->attributes.fd[i], 0, SEEK_END);
         if (size == -1) continue;
 
-        if (buffer->attributes.offset[i] >= size)
+        if ((uint64_t)buffer->attributes.offset[i] >= (uint64_t)size)
           {
              wl_resource_post_error(params_resource,
                                     ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,
-                                    "invalid offset %i for plane %i",
+                                    "invalid offset %u for plane %i",
                                     buffer->attributes.offset[i], i);
              goto err_out;
           }
 
-        if (buffer->attributes.offset[i] + buffer->attributes.stride[i] > size)
+        if ((uint64_t)buffer->attributes.offset[i] + (uint64_t)buffer->attributes.stride[i] > (uint64_t)size)
           {
              wl_resource_post_error(params_resource,
                                     ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,
-                                    "invalid stride %i for plane %i",
+                                    "invalid stride %u for plane %i",
                                     buffer->attributes.stride[i], i);
              goto err_out;
           }
@@ -362,7 +379,8 @@ params_create_common(struct wl_client *client, struct wl_resource *params_resour
         /* Only valid for first plane as other planes might be
          * sub-sampled according to fourcc format */
         if (i == 0 &&
-            buffer->attributes.offset[i] + buffer->attributes.stride[i] * height > size)
+            (uint64_t)buffer->attributes.offset[i] +
+            (uint64_t)buffer->attributes.stride[i] * (uint64_t)height > (uint64_t)size)
           {
              wl_resource_post_error(params_resource,
                                     ZWP_LINUX_BUFFER_PARAMS_V1_ERROR_OUT_OF_BOUNDS,

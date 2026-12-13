@@ -1993,9 +1993,10 @@ _e_fm_op_make_copy_name(const char *abs, char *buf, size_t buf_size)
     *
     * TODO: i18n */
    copy_str = "(copy)";
-   if (strlen(copy_str) + file_len + 1 >= buf_size) return 1;
+   if (strlen(copy_str) + file_len + 2 >= buf_size) return 1;
 
    name = ecore_file_strip_ext(buf);
+   if (!name) return 1;
    name_len = strlen(name);
    E_FREE(name);
 
@@ -2004,10 +2005,10 @@ _e_fm_op_make_copy_name(const char *abs, char *buf, size_t buf_size)
 
    if (ext)
      {
-        sprintf(buf + name_len, " %s%s", copy_str, ext);
+        snprintf(buf + name_len, buf_size - name_len, " %s%s", copy_str, ext);
         E_FREE(ext);
      }
-   else sprintf(buf + name_len, " %s", copy_str);
+   else snprintf(buf + name_len, buf_size - name_len, " %s", copy_str);
 
    return _e_fm_op_make_copy_name(abs, buf, buf_size);
 }

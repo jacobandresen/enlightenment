@@ -1,5 +1,8 @@
 #include <Elementary.h>
 #include "config.h"
+#include <sys/wait.h>
+#include <unistd.h>
+#include <errno.h>
 
 // a set of commonly found resolution buckets to try size the image down
 // to to match width OR height so we can avoid decoding a larger image from
@@ -121,7 +124,7 @@ elm_main(int argc, char **argv)
    int bg_r = 64;
    int bg_g = 64;
    int bg_b = 64;
-   char dir_buf[128], img_buf[256], edc_buf[256], cmd_buf[1024], qual_buf[64];
+   char dir_buf[128], img_buf[256], edc_buf[256], qual_buf[64];
    const char *dir, *quality_string = NULL, *img_name = NULL;
    Mip *mips_ = NULL;
    int i, imw, imh, w, h, quality;
@@ -478,16 +481,44 @@ elm_main(int argc, char **argv)
            " }\n"
            "}\n");
    fclose(f);
-   if (snprintf(cmd_buf, sizeof(cmd_buf),
-                "%s -fastdecomp -threads -id %s -fd %s -sd %s -vd %s -dd %s -md %s "
-                "%s/bg.edc %s",
-                edje_cc, dir, dir, dir, dir, dir, dir,
-                dir, outfile) >= (int)sizeof(cmd_buf))
-     {
-        ret = 9;
-        goto cleanup;
-     }
-   ret = system(cmd_buf);
+   {
+      pid_t pid;
+      int status = 0;
+
+      pid = fork();
+      if (pid < 0)
+        {
+           ret = 9;
+           goto cleanup;
+        }
+      if (pid == 0)
+        {
+           char *exec_argv[] = {
+              (char *)edje_cc,
+              "-fastdecomp", "-threads",
+              "-id", (char *)dir,
+              "-fd", (char *)dir,
+              "-sd", (char *)dir,
+              "-vd", (char *)dir,
+              "-dd", (char *)dir,
+              "-md", (char *)dir,
+              edc_buf,
+              (char *)outfile,
+              NULL
+           };
+           execvp(edje_cc, exec_argv);
+           _exit(127);
+        }
+      while (waitpid(pid, &status, 0) < 0)
+        {
+           if (errno != EINTR)
+             {
+                ret = 9;
+                goto cleanup;
+             }
+        }
+      ret = WIFEXITED(status) ? WEXITSTATUS(status) : 9;
+   }
 cleanup:
    free(mips_);
    ecore_file_recursive_rm(dir);

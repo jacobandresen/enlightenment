@@ -29,7 +29,7 @@ e_font_apply(void)
    E_Client *ec;
    E_Font_Default *efd;
    E_Font_Fallback *eff;
-   int blen, len;
+   size_t blen, len;
 
    /* setup edje fallback list */
    blen = sizeof(buf) - 1;
@@ -39,28 +39,31 @@ e_font_apply(void)
    if (l)
      {
         eff = eina_list_data_get(l);
-        len = strlen(eff->name);
-        if (len < blen)
+        if (eff && eff->name)
           {
-             strcpy(buf, eff->name);
-             blen -= len;
-          }
-        EINA_LIST_FOREACH(eina_list_next(l), l, eff)
-          {
-             len = 1;
-             if (len < blen)
-               {
-                  strcat(buf, ",");
-                  blen -= len;
-               }
              len = strlen(eff->name);
              if (len < blen)
                {
-                  strcat(buf, eff->name);
+                  eina_strlcpy(buf, eff->name, sizeof(buf));
                   blen -= len;
                }
           }
-        edje_fontset_append_set(buf);
+        EINA_LIST_FOREACH(eina_list_next(l), l, eff)
+          {
+             if ((!eff) || (!eff->name)) continue;
+             len = strlen(eff->name);
+             if (len + 1 < blen)
+               {
+                  if (buf[0])
+                    {
+                       eina_strlcat(buf, ",", sizeof(buf));
+                       blen -= 1;
+                    }
+                  eina_strlcat(buf, eff->name, sizeof(buf));
+                  blen -= len;
+               }
+          }
+        edje_fontset_append_set(buf[0] ? buf : NULL);
      }
    else
      edje_fontset_append_set(NULL);
@@ -437,7 +440,7 @@ e_font_default_string_get(const char *text_class, Evas_Font_Size *size_ret)
    E_Font_Default *efd;
    Eina_List *next;
    E_Font_Fallback *eff;
-   int blen, len;
+   size_t blen, len;
 
    _fn_buf[0] = 0;
    efd = e_font_default_get(text_class);
@@ -448,25 +451,28 @@ e_font_default_string_get(const char *text_class, Evas_Font_Size *size_ret)
      }
    blen = sizeof(_fn_buf) - 1;
 
-   len = strlen(efd->font);
-   if (len < blen)
+   if (efd->font)
      {
-        strcpy(_fn_buf, efd->font);
-        blen -= len;
+        len = strlen(efd->font);
+        if (len < blen)
+          {
+             eina_strlcpy(_fn_buf, efd->font, sizeof(_fn_buf));
+             blen -= len;
+          }
      }
 
    EINA_LIST_FOREACH(e_config->font_fallbacks, next, eff)
      {
-        len = 1;
-        if (len < blen)
-          {
-             strcat(_fn_buf, ",");
-             blen -= len;
-          }
+        if ((!eff) || (!eff->name)) continue;
         len = strlen(eff->name);
-        if (len < blen)
+        if (len + 1 < blen)
           {
-             strcat(_fn_buf, eff->name);
+             if (_fn_buf[0])
+               {
+                  eina_strlcat(_fn_buf, ",", sizeof(_fn_buf));
+                  blen -= 1;
+               }
+             eina_strlcat(_fn_buf, eff->name, sizeof(_fn_buf));
              blen -= len;
           }
      }

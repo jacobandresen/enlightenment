@@ -341,18 +341,33 @@ err:
    _e_pointer_canvas_del(ptr);
 }
 
+static int
+_e_pointer_size_clamp(int size)
+{
+   int px;
+
+   if (size <= 0) size = 32;
+   px = (int)lround((double)size * e_scale);
+   if (px < 8) px = 8;
+   else if (px > 256) px = 256;
+   return px;
+}
+
 static void
 _e_pointer_canvas_resize(E_Pointer *ptr, int w, int h)
 {
    Evas_Engine_Info_Buffer *einfo;
+   int *pixels;
 
+   if ((w <= 0) || (h <= 0)) return;
    if ((ptr->w == w) && (ptr->h == h)) return;
+   pixels = realloc(ptr->pixels, (size_t)w * (size_t)h * sizeof(int));
+   if (!pixels) return;
+   ptr->pixels = pixels;
    ptr->w = w;
    ptr->h = h;
    evas_output_size_set(ptr->buffer_evas, w, h);
    evas_output_viewport_set(ptr->buffer_evas, 0, 0, w, h);
-
-   ptr->pixels = realloc(ptr->pixels, (ptr->w * ptr->h * sizeof(int)));
 
    einfo = (Evas_Engine_Info_Buffer *)(void *)
      evas_engine_info_get(ptr->buffer_evas);
@@ -597,7 +612,7 @@ e_pointer_window_new(Ecore_Window win, Eina_Bool filled)
      return NULL;
 
    /* set default pointer properties */
-   ptr->w = ptr->h = (double)e_config->cursor_size * e_scale;
+   ptr->w = ptr->h = _e_pointer_size_clamp(e_config->cursor_size);
    ptr->e_cursor = e_config->use_e_cursor;
    ptr->win = win;
    ptr->color = EINA_FALSE;
@@ -627,7 +642,7 @@ e_pointer_canvas_new(Ecore_Evas *ee, Eina_Bool filled)
    /* set default pointer properties */
    ptr->color = EINA_TRUE;
    ptr->canvas = EINA_TRUE;
-   ptr->w = ptr->h = (double)e_config->cursor_size * e_scale;
+   ptr->w = ptr->h = _e_pointer_size_clamp(e_config->cursor_size);
    ptr->e_cursor = 1;
 
    ptr->ee = ee;
@@ -653,7 +668,7 @@ e_pointers_size_set(int size)
 
    if (!e_config->show_cursor) return;
 
-   size = (double)size * e_scale;
+   size = _e_pointer_size_clamp(size);
    EINA_LIST_FOREACH(_ptrs, l, ptr)
      {
         if ((ptr->w == size) && (ptr->h == size)) continue;
@@ -661,20 +676,37 @@ e_pointers_size_set(int size)
           _e_pointer_canvas_resize(ptr, size, size);
         if (ptr->canvas)
           {
+             Evas_Object *cur = NULL;
+
              ptr->w = size;
              ptr->h = size;
-             evas_object_resize(ptr->o_ptr, size, size);
+             if (ptr->o_ptr)
+               {
+                  evas_object_resize(ptr->o_ptr, size, size);
+                  if (isedje(ptr->o_ptr))
+                    edje_object_calc_force(ptr->o_ptr);
+                  _hot_update(ptr);
+                  if (ptr->ee)
+                    {
+                       ecore_evas_cursor_get(ptr->ee, &cur, NULL, NULL, NULL);
+                       if (cur == ptr->o_ptr)
+                         ecore_evas_object_cursor_set(ptr->ee, ptr->o_ptr,
+                                                      E_LAYER_MAX - 1,
+                                                      ptr->hot.x, ptr->hot.y);
+                    }
+               }
           }
      }
 #ifndef HAVE_WAYLAND_ONLY
    if (e_comp_util_has_x())
-     ecore_x_cursor_size_set(e_config->cursor_size * 3 / 4);
+     ecore_x_cursor_size_set(_e_pointer_size_clamp(e_config->cursor_size * 3 / 4));
 #endif
 }
 
 E_API void
 e_pointer_hide(E_Pointer *ptr)
 {
+   EINA_SAFETY_ON_NULL_RETURN(ptr);
    if (ptr->buffer_evas)
      _e_pointer_canvas_del(ptr);
    if (ptr->canvas)

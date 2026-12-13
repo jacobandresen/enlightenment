@@ -48,30 +48,38 @@ e_resist_client_position(Eina_List *skiplist,
      rects = eina_list_append(rects, r);                          \
   }
 
-   EINA_LIST_FOREACH(e_comp->zones, l, zone)
-     {
-        HOLDER(zone->x, zone->y, zone->w, zone->h, e_config->desk_resist);
-     }
-   /* FIXME: need to add resist or complete BLOCKS for things like ibar */
-   /* can add code here to add more fake obstacles with custom resist values */
-   /* here if need be - ie xinerama middle between screens and panels etc. */
-   E_CLIENT_FOREACH(ec)
-     {
-        if (e_client_util_ignored_get(ec) || (!evas_object_visible_get(ec->frame))) continue;
-        if (ec->offer_resistance && (!eina_list_data_find(skiplist, ec)))
-          {
-             OBSTACLE(ec->x, ec->y, ec->w, ec->h, e_config->window_resist);
-          }
-     }
-
-   desk = e_desk_current_get(e_zone_current_get());
    {
-      E_Zone_Obstacle *obs;
+      int desk_r = (int)lround((double)e_config->desk_resist * e_scale);
+      int win_r = (int)lround((double)e_config->window_resist * e_scale);
+      int gad_r = (int)lround((double)e_config->gadget_resist * e_scale);
 
-      EINA_INLIST_FOREACH(desk->obstacles, obs)
-        OBSTACLE(obs->x, obs->y, obs->w, obs->h, e_config->gadget_resist);
-      EINA_INLIST_FOREACH(desk->zone->obstacles, obs)
-        OBSTACLE(obs->x, obs->y, obs->w, obs->h, e_config->gadget_resist);
+      EINA_LIST_FOREACH(e_comp->zones, l, zone)
+        {
+           HOLDER(zone->x, zone->y, zone->w, zone->h, desk_r);
+        }
+      /* FIXME: need to add resist or complete BLOCKS for things like ibar */
+      /* can add code here to add more fake obstacles with custom resist values */
+      /* here if need be - ie xinerama middle between screens and panels etc. */
+      E_CLIENT_FOREACH(ec)
+        {
+           if (e_client_util_ignored_get(ec) || (!evas_object_visible_get(ec->frame))) continue;
+           if (ec->offer_resistance && (!eina_list_data_find(skiplist, ec)))
+             {
+                OBSTACLE(ec->x, ec->y, ec->w, ec->h, win_r);
+             }
+        }
+
+      desk = e_desk_current_get(e_zone_current_get());
+      if (desk)
+        {
+           E_Zone_Obstacle *obs;
+
+           EINA_INLIST_FOREACH(desk->obstacles, obs)
+             OBSTACLE(obs->x, obs->y, obs->w, obs->h, gad_r);
+           if (desk->zone)
+             EINA_INLIST_FOREACH(desk->zone->obstacles, obs)
+               OBSTACLE(obs->x, obs->y, obs->w, obs->h, gad_r);
+        }
    }
    if (rects)
      {
@@ -102,15 +110,19 @@ e_resist_gadman_position(Eina_List *skiplist EINA_UNUSED,
         return 0;
      }
 
-   l = e_shelf_list_all();
-   EINA_LIST_FREE(l, es)
-     {
-        if (e_shelf_desk_visible(es, e_desk_current_get(es->zone)))
-          {
-             OBSTACLE(es->x + es->zone->x, es->y + es->zone->y, es->w, es->h,
-                      e_config->gadget_resist);
-          }
-     }
+   {
+      int gad_r = (int)lround((double)e_config->gadget_resist * e_scale);
+
+      l = e_shelf_list_all();
+      EINA_LIST_FREE(l, es)
+        {
+           if (e_shelf_desk_visible(es, e_desk_current_get(es->zone)))
+             {
+                OBSTACLE(es->x + es->zone->x, es->y + es->zone->y, es->w, es->h,
+                         gad_r);
+             }
+        }
+   }
 
    if (rects)
      {

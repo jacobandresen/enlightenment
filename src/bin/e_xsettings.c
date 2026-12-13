@@ -595,9 +595,16 @@ static void
 _e_xsettings_dpi_set(void)
 {
    if (e_config->scale.set_xapp_dpi)
-     _e_xsettings_int_set(_setting_xft_dpi,
-                          (double)e_config->scale.xapp_base_dpi * e_scale * 1024.0,
-                          EINA_TRUE);
+     {
+        int xbase = e_config->scale.xapp_base_dpi;
+        int xdpi;
+
+        if (xbase <= 0) xbase = 75;
+        xdpi = (int)lround((double)xbase * e_scale);
+        if (xdpi < 48) xdpi = 48;
+        else if (xdpi > 576) xdpi = 576;
+        _e_xsettings_int_set(_setting_xft_dpi, xdpi * 1024, EINA_TRUE);
+     }
    _e_xsettings_int_set(_setting_xft_antialias,
                         1,
                         EINA_TRUE);

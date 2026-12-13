@@ -283,10 +283,32 @@ _gc_icon(const E_Gadcon_Client_Class *client_class EINA_UNUSED, Evas *evas)
    return o;
 }
 
+/* Japanese text entry: fcitx5 with Mozc runs only while "jp" is the
+ * shelf layout, so other layouts type straight into clients. */
+static void
+_xkb_input_method_sync(void)
+{
+   E_Config_XKB_Layout *cl = e_xkb_layout_get();
+   static int jp = -1;
+   int want;
+
+   if (!cl) return;
+   if ((!ecore_file_app_installed("fcitx5")) || (!ecore_file_app_installed("fcitx5-remote"))) return;
+   want = (cl->name) && (!strcmp(cl->name, "jp"));
+   if (want == jp) return;
+   jp = want;
+   if (want)
+     ecore_exe_run("fcitx5 -r -d; "
+                   "for i in 1 2 3 4 5 6 7 8 9 10; do fcitx5-remote -s mozc && break; sleep 0.5; done", NULL);
+   else
+     ecore_exe_run("pgrep -u \"$(id -u)\" -x fcitx5 >/dev/null && fcitx5-remote -e", NULL);
+}
+
 static Eina_Bool
 _xkb_changed_state(void *data EINA_UNUSED, int type EINA_UNUSED, void *event EINA_UNUSED)
 {
    _xkb_update_icon(e_config->xkb.cur_group);
+   _xkb_input_method_sync();
    return ECORE_CALLBACK_PASS_ON;
 }
 

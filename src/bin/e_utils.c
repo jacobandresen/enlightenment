@@ -71,24 +71,34 @@ e_util_glob_case_match(const char *str, const char *pattern)
 {
    const char *p;
    char *tstr, *tglob, *tp;
+   int ret = 0;
 
    if (str == pattern) return 1;
+   if ((!str) || (!pattern)) return 0;
    if (pattern[0] == 0)
      {
         if (str[0] == 0) return 1;
         return 0;
      }
    if (!strcmp(pattern, "*")) return 1;
-   tstr = alloca(strlen(str) + 1);
+   tstr = malloc(strlen(str) + 1);
+   if (!tstr) return 0;
    for (tp = tstr, p = str; *p != 0; p++, tp++)
-     *tp = tolower(*p);
+     *tp = (char)tolower((unsigned char)*p);
    *tp = 0;
-   tglob = alloca(strlen(pattern) + 1);
+   tglob = malloc(strlen(pattern) + 1);
+   if (!tglob)
+     {
+        free(tstr);
+        return 0;
+     }
    for (tp = tglob, p = pattern; *p != 0; p++, tp++)
-     *tp = tolower(*p);
+     *tp = (char)tolower((unsigned char)*p);
    *tp = 0;
-   if (eina_fnmatch(tglob, tstr, 0)) return 1;
-   return 0;
+   if (eina_fnmatch(tglob, tstr, 0)) ret = 1;
+   free(tglob);
+   free(tstr);
+   return ret;
 }
 
 E_API int
@@ -428,10 +438,11 @@ e_util_filename_escape(const char *filename)
    q = buf;
    while (*p)
      {
-        if ((q - buf) > 4090) return NULL;
+        if ((size_t)(q - buf) >= (sizeof(buf) - 3)) return NULL;
         if (
-          (*p == ' ') || (*p == '\t') || (*p == '\n') ||
-          (*p == '\\') || (*p == '\'') || (*p == '\"') ||
+          (*p == ' ') || (*p == '\t') || (*p == '\n') || (*p == '\r') ||
+          (*p == '\\') || (*p == '\'') || (*p == '\"') || (*p == '`') ||
+          (*p == '~') ||
           (*p == ';') || (*p == '!') || (*p == '#') ||
           (*p == '$') || (*p == '%') || (*p == '&') ||
           (*p == '*') || (*p == '(') || (*p == ')') ||
@@ -469,43 +480,48 @@ e_util_shell_env_path_eval(const char *path)
      {
         if (invar)
           {
-             if (!((isalnum(*p)) || (*p == '_')))
+             if (!((isalnum((unsigned char)*p)) || (*p == '_')))
                {
                   v2 = p;
                   invar = 0;
-                  if ((v2 - v1) > 1)
+                  if (v1 && ((v2 - v1) > 1))
                     {
-                       s = alloca(v2 - v1);
-                       strncpy(s, v1 + 1, v2 - v1 - 1);
-                       s[v2 - v1 - 1] = 0;
-                       if (strncmp(s, "XDG", 3))
-                         v = getenv(s);
-                       else
+                       size_t vlen = (size_t)(v2 - v1 - 1);
+                       s = malloc(vlen + 1);
+                       if (s)
                          {
-                            if (!strcmp(s, "XDG_CONFIG_HOME"))
-                              v = (char *)efreet_config_home_get();
-                            else if (!strcmp(s, "XDG_CACHE_HOME"))
-                              v = (char *)efreet_cache_home_get();
-                            else if (!strcmp(s, "XDG_DATA_HOME"))
-                              v = (char *)efreet_data_home_get();
-                            else if (!strcmp(s, "XDG_DESKTOP_DIR"))
-                              v = (char *)efreet_desktop_dir_get();
-                            else if (!strcmp(s, "XDG_DOWNLOAD_DIR"))
-                              v = (char *)efreet_download_dir_get();
-                            else if (!strcmp(s, "XDG_TEMPLATES_DIR"))
-                              v = (char *)efreet_templates_dir_get();
-                            else if (!strcmp(s, "XDG_PUBLICSHARE_DIR"))
-                              v = (char *)efreet_public_share_dir_get();
-                            else if (!strcmp(s, "XDG_DOCUMENTS_DIR"))
-                              v = (char *)efreet_documents_dir_get();
-                            else if (!strcmp(s, "XDG_MUSIC_DIR"))
-                              v = (char *)efreet_music_dir_get();
-                            else if (!strcmp(s, "XDG_PICTURES_DIR"))
-                              v = (char *)efreet_pictures_dir_get();
-                            else if (!strcmp(s, "XDG_VIDEOS_DIR"))
-                              v = (char *)efreet_videos_dir_get();
-                            else if (!strcmp(s, "XDG_RUNTIME_DIR"))
-                              v = (char *)efreet_runtime_dir_get();
+                            memcpy(s, v1 + 1, vlen);
+                            s[vlen] = 0;
+                            if (strncmp(s, "XDG", 3))
+                              v = getenv(s);
+                            else
+                              {
+                                 if (!strcmp(s, "XDG_CONFIG_HOME"))
+                                   v = (char *)efreet_config_home_get();
+                                 else if (!strcmp(s, "XDG_CACHE_HOME"))
+                                   v = (char *)efreet_cache_home_get();
+                                 else if (!strcmp(s, "XDG_DATA_HOME"))
+                                   v = (char *)efreet_data_home_get();
+                                 else if (!strcmp(s, "XDG_DESKTOP_DIR"))
+                                   v = (char *)efreet_desktop_dir_get();
+                                 else if (!strcmp(s, "XDG_DOWNLOAD_DIR"))
+                                   v = (char *)efreet_download_dir_get();
+                                 else if (!strcmp(s, "XDG_TEMPLATES_DIR"))
+                                   v = (char *)efreet_templates_dir_get();
+                                 else if (!strcmp(s, "XDG_PUBLICSHARE_DIR"))
+                                   v = (char *)efreet_public_share_dir_get();
+                                 else if (!strcmp(s, "XDG_DOCUMENTS_DIR"))
+                                   v = (char *)efreet_documents_dir_get();
+                                 else if (!strcmp(s, "XDG_MUSIC_DIR"))
+                                   v = (char *)efreet_music_dir_get();
+                                 else if (!strcmp(s, "XDG_PICTURES_DIR"))
+                                   v = (char *)efreet_pictures_dir_get();
+                                 else if (!strcmp(s, "XDG_VIDEOS_DIR"))
+                                   v = (char *)efreet_videos_dir_get();
+                                 else if (!strcmp(s, "XDG_RUNTIME_DIR"))
+                                   v = (char *)efreet_runtime_dir_get();
+                              }
+                            free(s);
                          }
 
                        if (v)

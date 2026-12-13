@@ -1676,13 +1676,19 @@ _e_int_menus_clients_pre_cb(void *data EINA_UNUSED, E_Menu *m)
 static const char *
 _e_int_menus_clients_title_abbrv(const char *title)
 {
-   static char abbv[E_CLIENTLIST_MAX_CAPTION_LEN + 4];
+   /* Each UTF-8 codepoint can take up to 4 bytes, plus 3-byte ellipsis and NUL. */
+   static char abbv[(E_CLIENTLIST_MAX_CAPTION_LEN * 4) + 4];
    char *abbvptr = abbv;
+   size_t rem = sizeof(abbv) - 1;
    int str_len, len, len2, max_len;
 
+   if (!title) return "";
    if (!e_config->clientlist_limit_caption_len) return title;
 
    max_len = e_config->clientlist_max_caption_len;
+   if (max_len < 0) max_len = 0;
+   if (max_len > E_CLIENTLIST_MAX_CAPTION_LEN)
+     max_len = E_CLIENTLIST_MAX_CAPTION_LEN;
    if (eina_unicode_utf8_get_len(title) <= max_len) return title;
 
    memset(&abbv, 0, sizeof(abbv));
@@ -1694,20 +1700,36 @@ _e_int_menus_clients_title_abbrv(const char *title)
         if ((!u) || ((u >= 0xdc80) && (u <= 0xdcff))) break;
      }
 
-   strncat(abbvptr, title, len);
-   abbvptr += len;
+   if (len > 0)
+     {
+        size_t copy_len = (size_t)len;
+        if (copy_len > rem) copy_len = rem;
+        memcpy(abbvptr, title, copy_len);
+        abbvptr += copy_len;
+        rem -= copy_len;
+     }
 
    /* Append the ellipsis char. */
-   strcpy(abbvptr, "\xE2\x80\xA6");
-   abbvptr += 3;
+   if (rem >= 3)
+     {
+        memcpy(abbvptr, "\xE2\x80\xA6", 3);
+        abbvptr += 3;
+        rem -= 3;
+     }
 
    /* Advance to the start of the second half of the string */
-   len = str_len = strlen(title);
-   for (len2 = (max_len / 2); len2; len2--)
+   len = str_len = (int)strlen(title);
+   for (len2 = (max_len / 2); len2 && (len > 0); len2--)
      eina_unicode_utf8_get_prev(title, &len);
 
-   strncpy(abbvptr, title + len, str_len);
-   abbvptr[str_len] = '\0';
+   if ((len >= 0) && (len <= str_len))
+     {
+        size_t tail_len = (size_t)(str_len - len);
+        if (tail_len > rem) tail_len = rem;
+        memcpy(abbvptr, title + len, tail_len);
+        abbvptr += tail_len;
+     }
+   *abbvptr = '\0';
 
    return abbv;
 }

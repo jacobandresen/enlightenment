@@ -59,11 +59,12 @@ static const struct xdg_surface_listener _xdg_surface_listener =
    _configure
 };
 
-/* A buffer of four solid quadrants. */
+/* A buffer of four solid quadrants, or a single solid color when br_only is set. */
 static struct wl_buffer *
-_buffer(Ctx *ctx, int w, int h)
+_buffer_colors(Ctx *ctx, int w, int h, uint32_t tl, uint32_t tr,
+               uint32_t bl, uint32_t br)
 {
-   uint32_t colors[4] = { TL, TR, BL, BR };
+   uint32_t colors[4] = { tl, tr, bl, br };
    struct wl_shm_pool *pool;
    struct wl_buffer *buffer;
    uint32_t *pixels;
@@ -84,6 +85,12 @@ _buffer(Ctx *ctx, int w, int h)
    wl_shm_pool_destroy(pool);
    close(fd);
    return buffer;
+}
+
+static struct wl_buffer *
+_buffer(Ctx *ctx, int w, int h)
+{
+   return _buffer_colors(ctx, w, h, TL, TR, BL, BR);
 }
 
 static unsigned int
@@ -165,6 +172,24 @@ main(void)
    _pixel_wait(&ctx, x + 75, y + 25, TR, "top right quadrant");
    _pixel_wait(&ctx, x + 25, y + 75, BL, "bottom left quadrant");
    _pixel_wait(&ctx, x + 75, y + 75, BR, "bottom right quadrant");
+
+   /* Partial damage_buffer in the bottom-right quadrant of a 200x200 buffer
+    * (beyond the 100x100 surface size) must not be clipped to surface size. */
+   wl_surface_attach(surface, _buffer_colors(&ctx, 200, 200, TL, TR, BL, 0xff00ffff), 0, 0);
+   wl_surface_damage_buffer(surface, 100, 100, 100, 100);
+   wl_surface_commit(surface);
+   tk_settle(ctx.tk);
+   _pixel_wait(&ctx, x + 75, y + 75, 0xff00ffff,
+               "partial buffer damage beyond surface size at scale 2");
+
+   /* Full-surface wl_surface.damage(0, 0, INT32_MAX, INT32_MAX) at scale 2
+    * must not overflow signed int multiplication and drop damage. */
+   wl_surface_attach(surface, _buffer_colors(&ctx, 200, 200, TL, TR, BL, BR), 0, 0);
+   wl_surface_damage(surface, 0, 0, INT32_MAX, INT32_MAX);
+   wl_surface_commit(surface);
+   tk_settle(ctx.tk);
+   _pixel_wait(&ctx, x + 75, y + 75, BR,
+               "INT32_MAX surface damage at buffer scale 2");
 
    /* A new scale resizes the window without a new buffer. */
    wl_surface_set_buffer_scale(surface, 1);

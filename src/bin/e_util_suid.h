@@ -210,10 +210,21 @@ e_setuid_setup(uid_t *caller_uid, gid_t *caller_gid, char **caller_user, char **
              for (i = 0; environ[i]; i++)
                {
                   // if it begins with any of these, it's possibly nasty
-                  if ((!strncmp(environ[i], "LD_",   3)) ||
-                      (!strncmp(environ[i], "_RLD_", 5)) ||
-                      (!strncmp(environ[i], "LC_",   3)) ||
-                      (!strncmp(environ[i], "LDR_",  3)))
+                  if ((!strncmp(environ[i], "LD_",         3)) ||
+                      (!strncmp(environ[i], "_RLD_",       5)) ||
+                      (!strncmp(environ[i], "LC_",         3)) ||
+                      (!strncmp(environ[i], "LDR_",        4)) ||
+                      (!strncmp(environ[i], "DYLD_",       5)) ||
+                      (!strncmp(environ[i], "KRB_CONF",    8)) ||
+                      (!strncmp(environ[i], "KRB5_CONFIG", 11)) ||
+                      (!strncmp(environ[i], "EINA_",       5)) ||
+                      (!strncmp(environ[i], "EFL_",        4)) ||
+                      (!strncmp(environ[i], "EVAS_",       5)) ||
+                      (!strncmp(environ[i], "ECORE_",      6)) ||
+                      (!strncmp(environ[i], "EET_",        4)) ||
+                      (!strncmp(environ[i], "ELM_",        4)) ||
+                      (!strncmp(environ[i], "EEZE_",       5)) ||
+                      (!strncmp(environ[i], "XDG_",        4)))
                     {
                        // unset it
                        char *tmp, *p;

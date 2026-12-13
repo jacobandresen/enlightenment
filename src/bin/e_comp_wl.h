@@ -394,11 +394,15 @@ struct _E_Comp_Wl_Client_Data
         void (*unmap)(struct wl_resource *resource);
         void (*buffer_attach_error)(E_Client *ec);
         Eina_Rectangle window;
+        Evas_Coord_Size min_size;
+        Evas_Coord_Size max_size;
         E_Shell_Data *data;
         struct
         {
            Evas_Coord_Size min_size;
            Evas_Coord_Size max_size;
+           Eina_Bool min_size_set E_BITFIELD;
+           Eina_Bool max_size_set E_BITFIELD;
            Eina_Bool fullscreen E_BITFIELD;
            Eina_Bool unfullscreen E_BITFIELD;
            Eina_Bool maximize E_BITFIELD;

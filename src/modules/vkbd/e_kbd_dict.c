@@ -191,13 +191,18 @@ _e_kbd_dict_lookup_build_line(E_Kbd_Dict *kd EINA_UNUSED, const char *p, const c
 {
    char *s;
    int p2;
+   size_t len;
 
-   s = alloca(eol - p + 1);
-   strncpy(s, p, eol - p);
-   s[eol - p] = 0;
+   if (eol < p) return;
+   len = (size_t)(eol - p);
+   s = malloc(len + 1);
+   if (!s) return;
+   memcpy(s, p, len);
+   s[len] = 0;
    p2 = evas_string_char_next_get(s, 0, &(glyphs[0]));
    if ((p2 > 0) && (glyphs[0] > 0))
      evas_string_char_next_get(s, p2, &(glyphs[1]));
+   free(s);
 }
 
 static void
@@ -522,10 +527,15 @@ _e_kbd_dict_find(E_Kbd_Dict *kd, const char *word)
     * go
     * g
     */
-   tword = alloca(strlen(word) + 1);
+   tword = malloc(strlen(word) + 1);
+   if (!tword) return NULL;
    _e_kbd_dict_normalized_strcpy(tword, word);
    p = eina_hash_find(kd->matches.leads, tword);
-   if (p) return p;
+   if (p)
+     {
+        free(tword);
+        return p;
+     }
    p2 = strlen(tword);
    while (tword[0])
      {
@@ -534,8 +544,12 @@ _e_kbd_dict_find(E_Kbd_Dict *kd, const char *word)
         tword[p2] = 0;
         p = eina_hash_find(kd->matches.leads, tword);
         if (p)
-          return _e_kbd_dict_find_pointer(kd, p, p2, word);
+          {
+             free(tword);
+             return _e_kbd_dict_find_pointer(kd, p, p2, word);
+          }
      }
+   free(tword);
    /* looking at leads going back letters didn't work */
    p = kd->file.dict;
    if ((p[0] == '\n') && (kd->file.size <= 1)) return NULL;
@@ -789,7 +803,8 @@ e_kbd_dict_matches_lookup(E_Kbd_Dict *kd)
 
    // find all matches and sort them
    wordlen = eina_list_count(kd->word.letters);
-   buf = alloca((wordlen + 1) * 10);
+   buf = calloc((size_t)wordlen + 1, 10);
+   if (!buf) return;
    while (kd->matches.list)
      {
         kw = kd->matches.list->data;
@@ -811,6 +826,7 @@ e_kbd_dict_matches_lookup(E_Kbd_Dict *kd)
    if (kd->word.letters)
      _e_kbd_dict_matches_lookup_do(kd, kd->word.letters, buf, buf, maxdist,
                                    wordlen, 0, &searched, &found);
+   free(buf);
    d1 = 0x7fffffff;
    d2 = 0;
    for (l = kd->matches.list; l; l = l->next)

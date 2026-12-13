@@ -1001,19 +1001,30 @@ _user_part_of_input(void)
         ERR("Failed to enumerate groups of user");
         return EINA_FALSE;
      }
-   number_of_groups ++;
-   gids = alloca((number_of_groups) * sizeof(gid_t));
+   if ((number_of_groups < 0) || (number_of_groups > 65536))
+     {
+        ERR("Invalid group count %d for user", number_of_groups);
+        return EINA_FALSE;
+     }
+   number_of_groups++;
+   gids = calloc((size_t)number_of_groups, sizeof(gid_t));
+   if (!gids) return EINA_FALSE;
    if (getgrouplist(user_pw->pw_name, getgid(), gids, &number_of_groups) == -1)
      {
         ERR("Failed to get groups of user");
+        free(gids);
         return EINA_FALSE;
      }
 
    for (int i = 0; i < number_of_groups; ++i)
      {
         if (gids[i] == input_group->gr_gid)
-          return EINA_TRUE;
+          {
+             free(gids);
+             return EINA_TRUE;
+          }
      }
+   free(gids);
    return EINA_FALSE;
 }
 

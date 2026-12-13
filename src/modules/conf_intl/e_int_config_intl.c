@@ -1223,7 +1223,7 @@ static void
 _ilist_region_cb_change(void *data, Evas_Object *obj EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata;
-   char locale[32];
+   char locale[128];
 
    cfdata = data;
 
@@ -1231,7 +1231,8 @@ _ilist_region_cb_change(void *data, Evas_Object *obj EINA_UNUSED)
 
    if ((cfdata->cur_lang) && (cfdata->cur_lang[0]))
      {
-        sprintf(locale, "%s_%s", cfdata->cur_lang, cfdata->cur_reg);
+        snprintf(locale, sizeof(locale), "%s_%s",
+                 cfdata->cur_lang, cfdata->cur_reg ? cfdata->cur_reg : "");
         e_widget_entry_text_set(cfdata->gui.locale_entry, locale);
      }
    else
@@ -1246,16 +1247,23 @@ static void
 _ilist_codeset_cb_change(void *data, Evas_Object *obj EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata;
-   char locale[32];
+   char locale[128];
 
    cfdata = data;
 
    if ((cfdata->cur_lang) && (cfdata->cur_lang[0]))
      {
         if (cfdata->cur_mod)
-          sprintf(locale, "%s_%s.%s@%s", cfdata->cur_lang, cfdata->cur_reg, cfdata->cur_cs, cfdata->cur_mod);
+          snprintf(locale, sizeof(locale), "%s_%s.%s@%s",
+                   cfdata->cur_lang,
+                   cfdata->cur_reg ? cfdata->cur_reg : "",
+                   cfdata->cur_cs ? cfdata->cur_cs : "",
+                   cfdata->cur_mod);
         else
-          sprintf(locale, "%s_%s.%s", cfdata->cur_lang, cfdata->cur_reg, cfdata->cur_cs);
+          snprintf(locale, sizeof(locale), "%s_%s.%s",
+                   cfdata->cur_lang,
+                   cfdata->cur_reg ? cfdata->cur_reg : "",
+                   cfdata->cur_cs ? cfdata->cur_cs : "");
         e_widget_entry_text_set(cfdata->gui.locale_entry, locale);
      }
    else
@@ -1266,16 +1274,23 @@ static void
 _ilist_modifier_cb_change(void *data, Evas_Object *obj EINA_UNUSED)
 {
    E_Config_Dialog_Data *cfdata;
-   char locale[32];
+   char locale[128];
 
    cfdata = data;
 
    if ((cfdata->cur_lang) && (cfdata->cur_lang[0]))
      {
         if (cfdata->cur_cs)
-          sprintf(locale, "%s_%s.%s@%s", cfdata->cur_lang, cfdata->cur_reg, cfdata->cur_cs, cfdata->cur_mod);
+          snprintf(locale, sizeof(locale), "%s_%s.%s@%s",
+                   cfdata->cur_lang,
+                   cfdata->cur_reg ? cfdata->cur_reg : "",
+                   cfdata->cur_cs,
+                   cfdata->cur_mod ? cfdata->cur_mod : "");
         else
-          sprintf(locale, "%s_%s@%s", cfdata->cur_lang, cfdata->cur_reg, cfdata->cur_mod);
+          snprintf(locale, sizeof(locale), "%s_%s@%s",
+                   cfdata->cur_lang,
+                   cfdata->cur_reg ? cfdata->cur_reg : "",
+                   cfdata->cur_mod ? cfdata->cur_mod : "");
         e_widget_entry_text_set(cfdata->gui.locale_entry, locale);
      }
    else

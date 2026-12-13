@@ -10900,22 +10900,37 @@ _e_fm_error_link_source(void *data, E_Dialog *dialog)
    char *file;
    char newpath[PATH_MAX];
    char *args = NULL;
-   const char *f;
+   const char *f, *dst_f;
    size_t size = 0;
    size_t length = 0;
+   size_t dir_len = 0;
 
+   if ((!ere) || (!ere->src) || (!ere->dst)) return;
    file = ecore_file_readlink(ere->src);
    if (!file) file = (char *)ere->src;
 
    f = ecore_file_file_get(file);
-   if (!f) return;
+   dst_f = ecore_file_file_get(ere->dst);
+   if ((!f) || (!dst_f))
+     {
+        if (file != ere->src) free(file);
+        return;
+     }
+   dir_len = (size_t)(dst_f - ere->dst);
    length = strlen(f);
-   if (strlen(ere->dst) + length >= PATH_MAX) return;
+   if ((dir_len >= sizeof(newpath)) || (length >= sizeof(newpath) - dir_len))
+     {
+        if (file != ere->src) free(file);
+        return;
+     }
 
-   newpath[0] = 0;
-   strncat(newpath, ere->dst, f - ere->dst);
-   strcat(newpath, f);
-   if (e_filereg_file_protected(newpath)) return;
+   memcpy(newpath, ere->dst, dir_len);
+   memcpy(newpath + dir_len, f, length + 1);
+   if (e_filereg_file_protected(newpath))
+     {
+        if (file != ere->src) free(file);
+        return;
+     }
    length = 0;
    args = e_util_string_append_quoted(args, &size, &length, file);
    if (!args) return;

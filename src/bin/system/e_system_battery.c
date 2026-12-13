@@ -87,6 +87,7 @@ _cb_battery_lim_set(void *data EINA_UNUSED, const char *params EINA_UNUSED)
   Dev *d;
   int fd;
 
+  if (!params) return;
   if (sscanf(params, "%1023s %i", dev, &val) != 2) return;
   if (val < 1) val = 1;
   else if (val > 100) val = 100;

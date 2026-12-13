@@ -72,7 +72,7 @@ _e_comp_wl_input_pointer_cb_cursor_set(struct wl_client *client EINA_UNUSED, str
         ptr->cursor = NULL;
         ptr->offset.x = x;
         ptr->offset.y = y;
-        if (ptr->entered)
+        if (ptr->entered && e_comp->pointer)
           {
              ecore_evas_cursor_unset(e_comp->ee);
              evas_object_hide(e_comp->pointer->o_ptr);
@@ -88,9 +88,10 @@ _e_comp_wl_input_pointer_cb_cursor_set(struct wl_client *client EINA_UNUSED, str
    if ((!ec) || (!ec->comp_data)) return;
    ptr->cursor_set = 1;
    ptr->cursor = ec;
-   /* The hotspot is in the cursor surface's own surface-local units. */
-   ptr->offset.x = x * e_comp_wl_client_scale_get(ec);
-   ptr->offset.y = y * e_comp_wl_client_scale_get(ec);
+   /* Keep hotspot in surface-local units; scaled dynamically to the
+    * cursor's active output scale when applied. */
+   ptr->offset.x = x;
+   ptr->offset.y = y;
    if (ec->comp_data->pending.input)
      eina_tiler_clear(ec->comp_data->pending.input);
    else
@@ -602,10 +603,20 @@ EINTERN void
 e_comp_wl_input_pointer_cursor_update(E_Comp_Wl_Pointer *ptr)
 {
    EINA_SAFETY_ON_TRUE_RETURN(!ptr->entered);
+   if (!e_comp->pointer) return;
    if (ptr->cursor_set && (!e_comp_util_mouse_grabbed()))
      {
         if (ptr->cursor)
-          e_pointer_object_set(e_comp->pointer, ptr->cursor->frame, ptr->offset.x, ptr->offset.y);
+          {
+             E_Zone *zone = e_comp_zone_xy_get(e_comp_wl->ptr.x, e_comp_wl->ptr.y);
+             int scale;
+
+             if (zone && (zone != ptr->cursor->zone))
+               e_client_zone_set(ptr->cursor, zone);
+             scale = e_comp_wl_client_scale_get(ptr->cursor);
+             e_pointer_object_set(e_comp->pointer, ptr->cursor->frame,
+                                  ptr->offset.x * scale, ptr->offset.y * scale);
+          }
         else
           {
              ecore_evas_cursor_unset(e_comp->ee);

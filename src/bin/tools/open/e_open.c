@@ -319,13 +319,16 @@ static void
 append_single_quote_escaped(Eina_Strbuf *b, const char *str)
 {
    const char *itr = str;
+   /* POSIX sh single-quote escaping: close quote, escaped literal ', reopen quote. */
+   eina_strbuf_append_char(b, '\'');
    for (; *itr != '\0'; itr++)
      {
         if (*itr != '\'')
           eina_strbuf_append_char(b, *itr);
         else
-          eina_strbuf_append(b, "\\'");
+          eina_strbuf_append(b, "'\\''");
      }
+   eina_strbuf_append_char(b, '\'');
 }
 
 static char **
@@ -348,61 +351,8 @@ single_command_open(const char *command, const char *const *argv, int argc)
 
    for (i = 0; i < argc; i++)
      {
-        Eina_Bool has_space = EINA_FALSE;
-        int s_idx_sq = -1, s_idx_dq = -1;
-        int l_idx_sq = -1, l_idx_dq = -1;
-        int idx;
-        const char *itr;
-
-        for (idx = 0, itr = argv[i]; *itr != '\0'; itr++, idx++)
-          {
-             if ((!has_space) && (isspace(*itr)))
-               has_space = EINA_TRUE;
-
-             if (*itr == '\'')
-               {
-                  l_idx_sq = idx;
-                  if (s_idx_sq < 0)
-                    s_idx_sq = idx;
-               }
-
-             if (*itr == '\'')
-               {
-                  l_idx_dq = idx;
-                  if (s_idx_dq < 0)
-                    s_idx_dq = idx;
-               }
-          }
-        idx--;
-
         eina_strbuf_append_char(b, ' ');
-        if ((!has_space) ||
-            ((s_idx_sq == 0) && (l_idx_sq == idx)) ||
-            ((s_idx_dq == 0) && (l_idx_dq == idx)))
-          eina_strbuf_append(b, argv[i]);
-        else
-          {
-             char c;
-             if ((s_idx_sq >= 0) && (s_idx_dq < 0))
-               c = '"';
-             else if ((s_idx_sq < 0) && (s_idx_dq >= 0))
-               c = '\'';
-             else
-               c = 0;
-
-             if (c)
-               {
-                  eina_strbuf_append_char(b, c);
-                  eina_strbuf_append(b, argv[i]);
-                  eina_strbuf_append_char(b, c);
-               }
-             else
-               {
-                  eina_strbuf_append_char(b, '\'');
-                  append_single_quote_escaped(b, argv[i]);
-                  eina_strbuf_append_char(b, '\'');
-               }
-          }
+        append_single_quote_escaped(b, argv[i]);
      }
 
    ret[0] = eina_strbuf_string_steal(b);

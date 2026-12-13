@@ -515,6 +515,27 @@ main(void)
    wl_test_output_scale_set(ctx.tester, 1, 3);
    _rescale_wait(&ctx, sub, 300, 150, "its output now of scale 3");
 
+   /* CSD window geometry (10,5 80x40 in surface-local units) and min/max size
+    * must rescale cleanly when the output scale changes (3 -> 2 -> 1). */
+   xdg_surface_set_window_geometry(xdg_surface, 10, 5, 80, 40);
+   xdg_toplevel_set_min_size(ctx.toplevel, 20, 10);
+   wl_surface_commit(ctx.surface);
+   tk_settle(ctx.tk);
+   _size_check(&ctx, ctx.surface, 240, 120, "CSD window geometry 80x40 at scale 3");
+
+   wl_test_output_scale_set(ctx.tester, 1, 2);
+   tk_settle(ctx.tk);
+   _size_check(&ctx, ctx.surface, 160, 80, "CSD window geometry 80x40 rescaled to 2");
+
+   wl_test_output_scale_set(ctx.tester, 1, 1);
+   tk_settle(ctx.tk);
+   _size_check(&ctx, ctx.surface, 80, 40, "CSD window geometry 80x40 rescaled to 1");
+
+   /* Clearing min_size with (0, 0) must be accepted cleanly. */
+   xdg_toplevel_set_min_size(ctx.toplevel, 0, 0);
+   wl_surface_commit(ctx.surface);
+   tk_settle(ctx.tk);
+
    tk_disconnect(ctx.tk);
    printf(PROG ": ok\n");
    return 0;

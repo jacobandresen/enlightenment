@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/wait.h>
 
 typedef struct
 {
@@ -317,8 +318,8 @@ _ddc_probe(void)
          }
      }
    if (ddc_func.ddca_get_display_info_list2(false, &ddc_dlist) != 0) goto err;
-   if (!ddc_dlist) goto err;
-   ddc_dh = calloc(ddc_dlist->ct, sizeof(DDCA_Display_Handle));
+   if ((!ddc_dlist) || (ddc_dlist->ct <= 0)) goto err;
+   ddc_dh = calloc((size_t)ddc_dlist->ct, sizeof(DDCA_Display_Handle));
    if (!ddc_dh)
      {
         ddc_func.ddca_free_display_info_list(ddc_dlist);
@@ -427,8 +428,22 @@ _ddc_init(void)
 
    // brute force modprobe this as it likely is needed - probe will fail
    // if this doesn't work or find devices anyway
-   if (system("modprobe i2c-dev") == 0)
-     usleep(500 * 1000); // and wait for the module to come up... 200ms
+   {
+      pid_t pid = fork();
+      if (pid == 0)
+        {
+           char *argv[] = { "modprobe", "i2c-dev", NULL };
+           execvp("modprobe", argv);
+           _exit(127);
+        }
+      else if (pid > 0)
+        {
+           int status = 0;
+           while (waitpid(pid, &status, 0) < 0 && errno == EINTR);
+           if (WIFEXITED(status) && (WEXITSTATUS(status) == 0))
+             usleep(500 * 1000); // and wait for the module to come up...
+        }
+   }
 
    // init lib with init funcs - newest tried first
    if (ddc_func.ddca_init2)
@@ -497,11 +512,16 @@ _request(const char *req, const char *params)
              else if ((!strcmp(req, "val-set")) ||
                       (!strcmp(req, "val-get")))
                {
-                  if ((!strncmp(params, r2->params, 256)) &&
-                      (params[256] == ' '))
+                  if ((params) && (strlen(params) > 256) &&
+                      (strlen(r2->params) > 256) &&
+                      (!strncmp(params, r2->params, 256)) &&
+                      (params[256] == ' ') &&
+                      (r2->params[256] == ' '))
                     {
                        const char *space = strchr(params + 256 + 1, ' ');
-                       if (!strncmp(params, r2->params, (space - params)))
+                       size_t cmp_len = space ? (size_t)(space - params) : strlen(params);
+                       if ((!strncmp(params, r2->params, cmp_len)) &&
+                           ((r2->params[cmp_len] == '\0') || (r2->params[cmp_len] == ' ')))
                          {
                             _req = eina_list_remove_list(_req, l);
                             free(r2);
@@ -588,6 +608,8 @@ _do_val_set(Ecore_Thread *th, const char *edid, int id, int val)
    screen = d->screen;
    eina_lock_release(&_devices_lock);
 
+   if ((!ddc_dh) || (!ddc_dlist) || (screen < 0) || (screen >= ddc_dlist->ct))
+     goto err;
    if (ddc_func.ddca_set_non_table_vcp_value
        (ddc_dh[screen], id, (val >> 8) & 0xff, val & 0xff) == 0)
      {
@@ -627,6 +649,8 @@ _do_val_get(Ecore_Thread *th, const char *edid, int id)
    screen = d->screen;
    eina_lock_release(&_devices_lock);
 
+   if ((!ddc_dh) || (!ddc_dlist) || (screen < 0) || (screen >= ddc_dlist->ct))
+     goto err;
    if (ddc_func.ddca_get_non_table_vcp_value
        (ddc_dh[screen], id, &valrec) == 0)
      {

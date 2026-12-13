@@ -53,7 +53,6 @@ _scale_preview_sel_set(Evas_Object *ob, int sel)
         v = (int)(unsigned long)evas_object_data_get(ob, "scale");
         scl = (double)v / 1000.0;
         if (sc) *sc = scl;
-        e_config_dialog_changed_set(cfdata->cfd, (!EINA_DBL_EQ(scl, e_config->scale.factor)));
         if (evas_object_data_get(ob, "dpi"))
           {
              cfdata->use_dpi = EINA_TRUE;
@@ -66,6 +65,10 @@ _scale_preview_sel_set(Evas_Object *ob, int sel)
              cfdata->use_mode = 2;
              cfdata->use_custom = 1;
           }
+        e_config_dialog_changed_set(cfdata->cfd,
+                                    (cfdata->use_dpi != e_config->scale.use_dpi) ||
+                                    (cfdata->use_custom != e_config->scale.use_custom) ||
+                                    (cfdata->use_custom && !EINA_DBL_EQ(scl, e_config->scale.factor)));
         EINA_LIST_FOREACH(cfdata->obs, l, ob2)
           {
              if (ob == ob2) continue;
@@ -93,8 +96,8 @@ _scale_preview_new(E_Config_Dialog_Data *cfdata, Evas *e, double sc, double *scp
 
 #define SZW 160
 #define SZH 100
-   ob = e_widget_preview_add(e, SZW, SZH);
-   e_widget_preview_vsize_set(ob, SZW, SZH);
+   ob = e_widget_preview_add(e, SZW * e_scale, SZH * e_scale);
+   e_widget_preview_vsize_set(ob, SZW * e_scale, SZH * e_scale);
 
    bg = edje_object_add(e_widget_preview_evas_get(ob));
    file = e_bg_file_get(0, 0, 0);
@@ -230,6 +233,8 @@ _basic_create(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dialog_Data
 
    if ((dpi > 0.0) && (cfdata->base_dpi > 0))
      sc = dpi / (double)cfdata->base_dpi;
+   if ((cfdata->max > 0.0) && (sc > cfdata->max)) sc = cfdata->max;
+   if ((cfdata->min > 0.0) && (sc < cfdata->min)) sc = cfdata->min;
 
    ob = _scale_preview_new(cfdata, evas, sc, &(cfdata->factor), _("DPI Scaling"), EINA_TRUE);
    e_widget_table_object_align_append(o, ob, 0, 0, 1, 1, 0, 0, 0, 0, 0.5, 0.5);
@@ -250,19 +255,44 @@ _basic_create(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dialog_Data
    SCALE_OP(1.0);
    SCALE_OP(1.2);
    SCALE_OP(1.5);
-   SCALE_OP(1.7);
-   SCALE_OP(1.9);
+   SCALE_OP(1.8);
    SCALE_OP(2.0);
-   SCALE_OP(2.2);
+   SCALE_OP(2.5);
+   SCALE_OP(3.0);
    return o;
 }
 
-static int
-_basic_apply(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
+static void
+_scale_apply_live_or_restart(E_Config_Dialog *cfd)
 {
-   E_Action *a;
+   e_config_save_queue();
 
+   if (e_comp->comp_type == E_PIXMAP_TYPE_WL)
+     {
+        Eina_List *l;
+        E_Client *ec;
+
+        e_scale_update();
+        e_shelf_config_update();
+        EINA_LIST_FOREACH(e_comp->clients, l, ec)
+          e_client_frame_recalc(ec);
+     }
+   else
+     {
+        E_Action *a;
+
+        e_win_no_reopen_set(cfd->dia->win, 1);
+        e_remember_update(e_win_client_get(cfd->dia->win));
+        a = e_action_find("restart");
+        if ((a) && (a->func.go)) a->func.go(NULL, NULL);
+     }
+}
+
+static int
+_basic_apply(E_Config_Dialog *cfd, E_Config_Dialog_Data *cfdata)
+{
    if (cfdata->use_dpi) cfdata->use_mode = 1;
+   else if (cfdata->use_custom) cfdata->use_mode = 2;
    else cfdata->use_mode = 0;
 
    e_config->scale.use_dpi = cfdata->use_dpi;
@@ -279,12 +309,7 @@ _basic_apply(E_Config_Dialog *cfd EINA_UNUSED, E_Config_Dialog_Data *cfdata)
            e_config->scale.min, e_config->scale.max, e_config->scale.factor,
            e_config->scale.base_dpi);
 
-   e_win_no_reopen_set(cfd->dia->win, 1);
-   e_remember_update(e_win_client_get(cfd->dia->win));
-   e_config_save_queue();
-
-   a = e_action_find("restart");
-   if ((a) && (a->func.go)) a->func.go(NULL, NULL);
+   _scale_apply_live_or_restart(cfd);
 
    return 1;
 }
@@ -299,7 +324,7 @@ _adv_create(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dialog_Data *
 
    _fill_data(cfdata);
    if (cfdata->obs) cfdata->obs = eina_list_free(cfdata->obs);
-   otb = e_widget_toolbook_add(evas, 24, 24);
+   otb = e_widget_toolbook_add(evas, 24 * e_scale, 24 * e_scale);
 
    /* Policy */
    o = e_widget_list_add(evas, 0, 0);
@@ -370,8 +395,6 @@ _adv_create(E_Config_Dialog *cfd EINA_UNUSED, Evas *evas, E_Config_Dialog_Data *
 static int
 _adv_apply(E_Config_Dialog *cfd, E_Config_Dialog_Data *cfdata)
 {
-   E_Action *a;
-
    cfdata->use_custom = 0;
    cfdata->use_dpi = 0;
    if (cfdata->use_mode == 1)
@@ -388,12 +411,7 @@ _adv_apply(E_Config_Dialog *cfd, E_Config_Dialog_Data *cfdata)
    e_config->scale.xapp_base_dpi = cfdata->xapp_base_dpi;
    e_config->scale.set_xapp_dpi = cfdata->set_xapp_dpi;
 
-   e_win_no_reopen_set(cfd->dia->win, 1);
-   e_remember_update(e_win_client_get(cfd->dia->win));
-   e_config_save_queue();
-
-   a = e_action_find("restart");
-   if ((a) && (a->func.go)) a->func.go(NULL, NULL);
+   _scale_apply_live_or_restart(cfd);
 
    return 1;
 }
